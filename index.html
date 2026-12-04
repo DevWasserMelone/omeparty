@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OmeParty</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- PeerJS (öffentlicher PeerJS-Cloud-Signaling-Server) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">OME<span>PARTY</span></div>
+  <div class="status-pills">
+    <span class="pill" id="pillRole">Rolle: –</span>
+    <span class="pill" id="pillPeer">Peer: offline</span>
+    <span class="pill" id="pillConn">–</span>
+    <span class="pill host-only" id="pillFps">FPS: –</span>
+    <span class="pill host-only" id="pillAudio">Audio: –</span>
+  </div>
+  <button id="btnAdmin" class="btn small in-room" title="Admin-Bereich">🔒 Admin</button>
+  <button id="btnLeave" class="btn small ghost in-room" title="Seite neu laden und Rolle neu wählen">Rolle wechseln</button>
+</header>
+
+<div id="envWarning" class="env-warning hidden"></div>
+
+<main>
+  <!-- ================= ROLLENWAHL ================= -->
+  <section id="screenRole">
+    <div class="role-grid">
+      <div class="card role-card">
+        <div class="role-icon">🎥</div>
+        <h2>Host</h2>
+        <p class="muted">Du hast Ome.tv offen und streamst. Du steuerst Effekte, Skip und Screenshots.</p>
+        <button id="btnBecomeHost" class="btn primary big">Raum erstellen</button>
+      </div>
+      <div class="card role-card">
+        <div class="role-icon">👀</div>
+        <h2>Zuschauer</h2>
+        <label class="field">Dein Name
+          <input id="inpViewerName" maxlength="20" placeholder="z. B. Max" autocomplete="off">
+        </label>
+        <label class="field">Raum-Code
+          <input id="inpRoomCode" maxlength="8" placeholder="OME-1234" autocomplete="off">
+        </label>
+        <button id="btnJoin" class="btn primary big">Beitreten</button>
+      </div>
+    </div>
+    <div id="downloadCard" class="card download-card web-only hidden">
+      <div class="dl-icon">💻</div>
+      <div class="dl-text">
+        <h3>Lieber als App? (Windows)</h3>
+        <p class="muted small">Herunterladen → Doppelklick → fertig. Keine Installation. Als Host drückt die App beim Skip automatisch ESC in Ome.tv und macht Screenshots ohne Fensterauswahl.</p>
+        <p class="muted small">Falls Windows warnt („Der Computer wurde geschützt“): <b>Weitere Informationen</b> → <b>Trotzdem ausführen</b>.</p>
+      </div>
+      <a id="downloadLink" class="btn primary" href="#" download>⬇ OmeParty.exe herunterladen</a>
+    </div>
+  </section>
+
+  <!-- ================= RAUM (Host & Viewer, Teile je nach Rolle sichtbar) ================= -->
+  <section id="screenRoom" class="hidden">
+    <div class="stats-bar card">
+      <div class="stat room">
+        <span class="stat-label">Raum</span>
+        <span class="stat-value code" id="roomCode">–</span>
+        <button id="btnCopyCode" class="btn small host-only" title="Code kopieren">📋</button>
+        <button id="btnOpenViewerTab" class="btn small host-only" title="Test: Viewer-Tab öffnen">🧪</button>
+      </div>
+      <div class="stat big"><span class="stat-label">⏱ Aktuelles Gegenüber</span><span class="stat-value" id="statPartner">0:00</span></div>
+      <div class="stat"><span class="stat-label">⏭ Skips</span><span class="stat-value" id="statSkips">0</span></div>
+      <div class="stat"><span class="stat-label">Ø Dauer</span><span class="stat-value" id="statAvg">–</span></div>
+      <div class="stat"><span class="stat-label">🏆 Längstes</span><span class="stat-value" id="statLongest">–</span></div>
+      <div class="stat"><span class="stat-label">Session</span><span class="stat-value" id="statSession">0:00</span></div>
+      <button id="btnNextPartner" class="btn ctl-only" title="Timer neu starten (z. B. wenn du selbst geskippt hast) – zählt als Skip">🔄 Neues Gegenüber</button>
+    </div>
+
+    <div class="viewer-only conn-line card">
+      <span class="dot" id="vConnDot"></span>
+      <span id="vConnText">–</span>
+      <span class="muted small" id="viewerPing"></span>
+      <button id="btnReconnect" class="btn small">↻ Neu verbinden</button>
+    </div>
+
+    <div class="room-grid">
+      <!-- Bühne: nur Host -->
+      <div class="area-stage host-only">
+        <div class="stage">
+          <canvas id="stageCanvas" width="1280" height="720"></canvas>
+          <div class="stage-badge">LIVE-BILD (geht an Ome.tv)</div>
+        </div>
+        <div class="card">
+          <div class="row wrap">
+            <span class="label">📷</span>
+            <select id="selCamera" class="grow"><option value="">(Kameras werden geladen …)</option></select>
+            <button id="btnRefreshCams" class="btn small" title="Geräteliste neu laden">↻</button>
+            <button id="btnStartCam" class="btn primary small">Kamera an</button>
+            <button id="btnStopCam" class="btn small">Aus</button>
+          </div>
+          <div class="row wrap">
+            <button id="btnPopout" class="btn small">🪟 Output-Fenster für OBS</button>
+            <label class="check"><input type="checkbox" id="chkPreview"> Stream-Vorschau</label>
+          </div>
+          <video id="outputPreview" class="output-preview hidden" autoplay muted playsinline></video>
+        </div>
+      </div>
+
+      <!-- Steuerung -->
+      <div class="area-ctl">
+        <div class="card skip-card">
+          <button id="btnSkip" class="skip-btn">⏭ SKIP</button>
+          <div class="skip-count" id="skipCount">– / – Stimmen</div>
+          <div class="vote-bar"><div id="voteFill"></div></div>
+          <div class="muted small" id="skipInfo">–</div>
+          <div class="row host-only center">
+            <select id="selVoteMode" title="Wann wird geskippt?">
+              <option value="majority">Mehrheit (&gt;50 %)</option>
+              <option value="all">Alle</option>
+              <option value="fixed">Feste Anzahl</option>
+            </select>
+            <input type="number" id="inpVoteFixed" class="num hidden" min="1" max="50" value="2" title="Benötigte Stimmen">
+          </div>
+        </div>
+
+        <div class="card ctl-only">
+          <div class="card-head">
+            <h3>⚡ Effekte</h3>
+            <div class="row tight">
+              <button id="btnManageFx" class="btn small" title="Effekte hinzufügen / entfernen">⚙ Verwalten</button>
+              <button id="btnStopAll" class="btn small danger" title="Alles stoppen">⛔</button>
+            </div>
+          </div>
+          <div class="fx-grid" id="fxGrid"></div>
+          <p class="muted small host-only">Tasten <kbd>1</kbd>–<kbd>0</kbd> = Effekte · <kbd>S</kbd> = eigene Skip-Stimme</p>
+        </div>
+
+        <div class="card ctl-only">
+          <h3>📸 Ome-Fenster &amp; Screenshot</h3>
+          <div class="row wrap host-only">
+            <button id="btnPickWindow" class="btn small web-only">🪟 Ome-Fenster wählen</button>
+            <span class="muted small" id="shotSource">kein Fenster gewählt</span>
+          </div>
+          <div class="row host-only desktop-only">
+            <input id="inpOmeTitle" class="grow" title="Teil des Fenstertitels – mehrere mit Komma trennen" placeholder="Fenstertitel enthält …">
+            <button id="btnFindWin" class="btn small" title="Prüfen, ob das Ome-Fenster gefunden wird">🔍 Suchen</button>
+          </div>
+          <button id="btnShot" class="btn primary wide">📸 Screenshot senden</button>
+          <div class="muted small" id="shotStatus">–</div>
+        </div>
+
+        <div class="card ctl-only">
+          <h3>👥 Im Raum</h3>
+          <ul id="peopleList" class="people-list"></ul>
+        </div>
+      </div>
+
+      <!-- Chat -->
+      <div class="area-chat">
+        <div class="card chat-card">
+          <h3>💬 Chat <span class="muted small">(alle lesen mit)</span></h3>
+          <ul id="chatList" class="chat-list"></ul>
+          <form id="chatForm" class="row">
+            <input id="chatInput" class="grow" maxlength="200" placeholder="Nachricht …" autocomplete="off">
+            <button class="btn primary" type="submit">Senden</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Overlays (nur DOM – landen nie im Stream) -->
+<div id="chatOverlay" class="chat-overlay hidden" title="Klicken zum Schließen"></div>
+<div id="skipBanner" class="skip-banner hidden">⏭ SKIP!</div>
+<div id="toasts" class="toasts"></div>
+
+<!-- ================= DIALOGE ================= -->
+<dialog id="dlgLogin" class="dlg small-dlg">
+  <form id="loginForm" method="dialog">
+    <h3>🔒 Admin-Login</h3>
+    <input type="password" id="inpAdminPw" placeholder="Admin-Passwort" autocomplete="current-password">
+    <div class="muted small" id="loginMsg"></div>
+    <div class="row end">
+      <button type="button" class="btn" data-close>Abbrechen</button>
+      <button type="submit" class="btn primary">Anmelden</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgFx" class="dlg">
+  <div class="dlg-head">
+    <h3>⚙ Effekte verwalten</h3>
+    <button class="btn small" data-close>✕</button>
+  </div>
+  <p class="muted small">Ausgeschaltete Effekte verschwinden aus dem Effekt-Panel. Eigene MP4s kannst du hinzufügen und löschen.</p>
+  <ul id="fxManageList" class="manage-list"></ul>
+  <div class="upload-box">
+    <label class="btn primary">➕ MP4 hinzufügen
+      <input type="file" id="inpMp4" accept="video/mp4" multiple hidden>
+    </label>
+    <div class="muted small" id="uploadStatus"></div>
+  </div>
+</dialog>
+
+<dialog id="dlgAdmin" class="dlg wide-dlg">
+  <div class="dlg-head">
+    <h3>👑 Admin-Menü</h3>
+    <button class="btn small" data-close>✕</button>
+  </div>
+  <div class="tabs" id="adminTabs">
+    <button class="tab active" data-tab="general">Allgemein</button>
+    <button class="tab" data-tab="chat">Chat</button>
+    <button class="tab" data-tab="desktop">Ome-Fenster</button>
+    <button class="tab" data-tab="discord">Discord</button>
+    <button class="tab" data-tab="stats">Statistik</button>
+    <button class="tab" data-tab="test">Test</button>
+    <button class="tab" data-tab="password">Passwort</button>
+  </div>
+
+  <div class="tab-panel" data-panel="general">
+    <label class="field">Skip-Regel
+      <select data-set="voteMode">
+        <option value="majority">Mehrheit (&gt;50 %)</option>
+        <option value="all">Alle</option>
+        <option value="fixed">Feste Anzahl</option>
+      </select>
+    </label>
+    <label class="field">Feste Anzahl Stimmen <input type="number" min="1" max="50" data-set="voteFixed"></label>
+    <label class="field">Effekt-Lautstärke <input type="range" min="0" max="100" data-set="volume" data-scale="100"></label>
+    <label class="check"><input type="checkbox" data-set="skipSound"> Skip-Ton beim Host (nur Lautsprecher, nicht im Stream)</label>
+  </div>
+
+  <div class="tab-panel hidden" data-panel="chat">
+    <label class="check"><input type="checkbox" data-set="chatOverlay"> Chat-Nachrichten beim Host groß einblenden</label>
+    <label class="field">Einblende-Dauer (Sekunden) <input type="number" min="1" max="30" data-set="chatOverlayMs" data-scale="0.001"></label>
+    <label class="field">Max. Zeichen pro Nachricht <input type="number" min="20" max="500" data-set="chatMaxLen"></label>
+    <label class="field">Wartezeit zwischen Nachrichten (Sekunden) <input type="number" min="0" max="30" step="0.5" data-set="chatCooldownMs" data-scale="0.001"></label>
+    <button class="btn danger" data-action="clearChat">🗑 Chat leeren</button>
+  </div>
+
+  <div class="tab-panel hidden" data-panel="desktop">
+    <div id="desktopNote" class="env-warning hidden">Der Host benutzt gerade die Webseite – automatisches ESC und Fenster-Screenshots gehen nur, wenn der Host die Desktop-App nutzt.</div>
+    <label class="field">Fenstertitel enthält (mehrere mit Komma)
+      <input data-set="omeTitle" placeholder="OmeTV,Ome.tv,Ome TV">
+    </label>
+    <p class="muted small">Der Ome-Tab muss im Browser der <b>aktive Tab</b> sein, sonst steht sein Name nicht im Fenstertitel.</p>
+    <label class="check"><input type="checkbox" data-set="escAuto"> Beim Skip automatisch ESC an das Ome-Fenster senden</label>
+    <label class="field">Anzahl ESC-Tastendrücke <input type="number" min="1" max="5" data-set="escCount"></label>
+    <button class="btn" data-action="findWindow">🔍 Ome-Fenster suchen (Test)</button>
+  </div>
+
+  <div class="tab-panel hidden" data-panel="discord">
+    <label class="field">Discord-Webhook-URL
+      <span class="row tight">
+        <input type="password" class="grow" data-set="webhookUrl" placeholder="https://discord.com/api/webhooks/…" autocomplete="off">
+        <button type="button" class="btn small" id="btnToggleWebhook">👁</button>
+      </span>
+    </label>
+    <p class="muted small">Discord → Server-Einstellungen → Integrationen → Webhooks → „Neuer Webhook“ → URL kopieren. Die URL wird nur beim Host gespeichert.</p>
+    <label class="field">Absendername <input maxlength="32" data-set="webhookName"></label>
+    <label class="field">Bildformat
+      <select data-set="shotFormat"><option value="png">PNG (scharf, größer)</option><option value="jpeg">JPG (kleiner)</option></select>
+    </label>
+    <label class="check"><input type="checkbox" data-set="shotWithStats"> Gesprächsdauer &amp; Skip-Nummer in die Nachricht schreiben</label>
+    <button class="btn" data-action="testWebhook">✉ Test-Nachricht senden</button>
+  </div>
+
+  <div class="tab-panel hidden" data-panel="stats">
+    <div id="adminStats" class="admin-stats"></div>
+    <button class="btn danger" data-action="resetStats">↺ Statistik zurücksetzen</button>
+  </div>
+
+  <div class="tab-panel hidden" data-panel="test">
+    <p class="muted small">Simulierte Zuschauer laufen im Host-Tab und können abstimmen und chatten.</p>
+    <button class="btn" data-action="addSim">🤖 Sim-Zuschauer hinzufügen</button>
+    <button class="btn host-only" id="btnOpenViewerTab2">🧪 Viewer-Tab öffnen</button>
+  </div>
+
+  <div class="tab-panel hidden" data-panel="password">
+    <div id="pwDefaultWarn" class="env-warning hidden">⚠ Es ist noch das Standard-Passwort <b>admin</b> aktiv!</div>
+    <p class="muted small">Neues Passwort eingeben → die erzeugte Zeile in <code>core.js</code> bei <code>adminHash</code> eintragen und die Dateien neu hochladen/neu laden. Alle müssen dieselben Dateien benutzen.</p>
+    <label class="field">Neues Passwort <input type="password" id="inpNewPw" autocomplete="new-password"></label>
+    <label class="field">Wiederholen <input type="password" id="inpNewPw2" autocomplete="new-password"></label>
+    <button class="btn" id="btnGenHash">Hash erzeugen</button>
+    <pre id="pwHashOut" class="code-out hidden"></pre>
+  </div>
+
+  <div class="row end">
+    <button class="btn" id="btnAdminLogout">🔓 Abmelden</button>
+  </div>
+</dialog>
+
+<aside id="debugPanel" class="debug collapsed">
+  <div class="debug-head">
+    <button id="btnDebugToggle" class="debug-toggle">🐞 Debug-Log <span id="debugCount" class="badge">0</span></button>
+    <div class="debug-actions">
+      <select id="selDebugFilter">
+        <option value="all">Alle</option>
+        <option value="error">Fehler &amp; Warnungen</option>
+        <option value="net">Netzwerk</option>
+        <option value="fx">Effekte</option>
+        <option value="vote">Votes / Skip</option>
+        <option value="ghost">Chat / Admin</option>
+      </select>
+      <label class="check"><input type="checkbox" id="chkAutoscroll" checked> Auto-Scroll</label>
+      <button id="btnDebugDump" class="btn small">Status-Dump</button>
+      <button id="btnDebugCopy" class="btn small">Kopieren</button>
+      <button id="btnDebugClear" class="btn small">Leeren</button>
+    </div>
+  </div>
+  <div id="debugBody" class="debug-body" data-filter="all"></div>
+</aside>
+
+<script src="core.js"></script>
+<script src="effects.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
