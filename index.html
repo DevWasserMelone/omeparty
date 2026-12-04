@@ -258,8 +258,17 @@
       <input data-set="omeTitle" placeholder="OmeTV,Ome.tv,Ome TV">
     </label>
     <p class="muted small">Der Ome-Tab muss im Browser der <b>aktive Tab</b> sein, sonst steht sein Name nicht im Fenstertitel.</p>
-    <label class="check"><input type="checkbox" data-set="escAuto"> Beim Skip automatisch ESC an das Ome-Fenster senden</label>
-    <label class="field">Anzahl ESC-Tastendrücke <input type="number" min="1" max="5" data-set="escCount"></label>
+    <label class="check"><input type="checkbox" data-set="escAuto"> Bei erfolgreicher Skip-Abstimmung automatisch zu Ome wechseln und skippen</label>
+    <label class="field">Skip-Art
+      <select data-set="skipMode">
+        <option value="click">„Start“-Knopf in Ome anklicken (empfohlen)</option>
+        <option value="esc">ESC-Taste senden</option>
+      </select>
+    </label>
+    <label class="field">Beschriftung des Weiter-Knopfs (mehrere mit Komma)
+      <input data-set="nextLabel" placeholder="Start,Weiter,Next">
+    </label>
+    <label class="field">Anzahl ESC-Tastendrücke (nur bei ESC) <input type="number" min="1" max="5" data-set="escCount"></label>
     <button class="btn" data-action="findWindow">🔍 Ome-Fenster suchen (Test)</button>
   </div>
 

@@ -11,6 +11,35 @@ const UPLOAD_CHUNK = 64 * 1024;
 const DESKTOP = window.omeDesktop && window.omeDesktop.isDesktop ? window.omeDesktop : null;
 
 const Desktop = {
+  /** Bei erfolgreicher Abstimmung: zu Ome wechseln und skippen (Start-Knopf klicken oder ESC) */
+  async skip() {
+    if (Settings.s.skipMode === 'esc' || !DESKTOP.clickNext) return this.esc();
+    const needle = Settings.s.omeTitle;
+    try {
+      const r = await DESKTOP.clickNext({ needle, labels: Settings.s.nextLabel });
+      if (!r.ok) throw new Error(r.error);
+      const [kind, title] = r.result.split('|');
+      if (kind === 'CLICK' || kind === 'CLICKACT') {
+        Log.ok(`🖱 „Start“ in „${title}“ geklickt${kind === 'CLICKACT' ? ' (Fenster nach vorne geholt)' : ''}`);
+        toast('⏭ Ome geskippt', 'ok');
+      } else if (kind === 'NOWIN') {
+        Log.warn(`Kein Fenster mit „${needle}“ im Titel – Ome-Tab muss im Browser der aktive Tab sein`);
+        toast('Ome-Fenster nicht gefunden – ist der Ome-Tab im Browser aktiv?', 'warn', 5000);
+      } else if (kind === 'NOFOCUS') {
+        Log.warn(`Windows hat „${title}“ nicht nach vorne gelassen – nicht geklickt`);
+        toast('Ome-Fenster ließ sich nicht aktivieren – bitte selbst skippen', 'warn', 5000);
+      } else if (kind === 'NOBTN') {
+        Log.warn(`Knopf „${Settings.s.nextLabel}“ in „${title}“ nicht gefunden (Admin → Ome-Fenster → Beschriftung prüfen)`);
+        toast('„Start“-Knopf in Ome nicht gefunden – bitte selbst skippen', 'warn', 5000);
+      } else {
+        Log.warn('Skip-Helfer: ' + r.result);
+      }
+    } catch (e) {
+      Log.error('Ome-Skip fehlgeschlagen: ' + e.message);
+      toast('Ome-Skip fehlgeschlagen – siehe Debug-Log', 'err');
+    }
+  },
+
   async esc() {
     const needle = Settings.s.omeTitle, count = Settings.s.escCount;
     try {
@@ -46,7 +75,7 @@ const Desktop = {
 /* ---------------------------------------------------------------------
  * Einstellungen (liegen beim HOST in localStorage)
  * ------------------------------------------------------------------- */
-const HOST_KEYS = ['voteMode', 'voteFixed', 'volume', 'omeTitle', 'escAuto', 'escCount'];   // darf der Host ohne Admin ändern
+const HOST_KEYS = ['voteMode', 'voteFixed', 'volume', 'omeTitle', 'escAuto', 'escCount', 'skipMode', 'nextLabel'];   // darf der Host ohne Admin ändern
 const numIn = (lo, hi, round = true) => v => {
   const n = Number(v);
   if (!Number.isFinite(n)) return undefined;
@@ -69,6 +98,8 @@ const SETTINGS_SCHEMA = {
   omeTitle: v => String(v || '').trim().slice(0, 80) || undefined,
   escAuto: v => !!v,
   escCount: numIn(1, 5),
+  skipMode: v => (['click', 'esc'].includes(v) ? v : undefined),
+  nextLabel: v => String(v || '').trim().slice(0, 80) || undefined,
 };
 
 const Settings = {
@@ -77,7 +108,7 @@ const Settings = {
     skipSound: true, escSim: false,
     chatOverlay: true, chatOverlayMs: 6000, chatMaxLen: 200, chatCooldownMs: 1500,
     webhookUrl: '', webhookName: 'OmeParty', shotFormat: 'png', shotWithStats: true,
-    omeTitle: 'OmeTV,Ome.tv,Ome TV', escAuto: true, escCount: 2,
+    omeTitle: 'OmeTV,Ome.tv,Ome TV', escAuto: true, escCount: 2, skipMode: 'click', nextLabel: 'Start,Weiter,Next',
     disabled: [],
   },
   s: null,
@@ -981,10 +1012,10 @@ const Host = {
     Log.vote(`⏭ SKIP AUSGELÖST – Auslöser: ${trigger} – Stimmen: ${voters.join(', ')}`);
     SkipUI.fire();
     if (DESKTOP && Settings.s.escAuto) {
-      Desktop.esc();
+      Desktop.skip();
     } else {
-      if (!DESKTOP) Log.info('Im Browser kann kein ESC an Ome.tv gesendet werden – die Desktop-App macht das automatisch.');
-      toast('⏭ SKIP! Jetzt in Ome.tv ESC drücken', 'warn', 4000);
+      if (!DESKTOP) Log.info('Im Browser kann nicht automatisch geskippt werden – die Desktop-App macht das automatisch.');
+      toast('⏭ SKIP! Jetzt in Ome.tv auf „Start“ drücken', 'warn', 4000);
     }
     if (Settings.s.skipSound && Sfx.ready()) {
       try { SOUNDS.skip(); } catch (e) { Log.warn('Skip-Sound: ' + e.message); }
