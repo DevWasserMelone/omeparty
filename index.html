@@ -19,11 +19,19 @@
     <span class="pill host-only" id="pillFps">FPS: –</span>
     <span class="pill host-only" id="pillAudio">Audio: –</span>
   </div>
+  <button id="btnUpdate" class="btn small ghost desktop-only" title="Nach Updates suchen">⟳ v–</button>
   <button id="btnAdmin" class="btn small in-room" title="Admin-Bereich">🔒 Admin</button>
   <button id="btnLeave" class="btn small ghost in-room" title="Seite neu laden und Rolle neu wählen">Rolle wechseln</button>
 </header>
 
 <div id="envWarning" class="env-warning hidden"></div>
+
+<div id="updateBar" class="update-bar desktop-only hidden">
+  <span id="updateText"></span>
+  <div class="update-progress hidden" id="updateProgress"><div id="updateProgressFill"></div></div>
+  <button id="updateBtn" class="btn small primary hidden"></button>
+  <button id="updateClose" class="btn small ghost" title="Ausblenden">✕</button>
+</div>
 
 <main>
   <!-- ================= ROLLENWAHL ================= -->

@@ -1,0 +1,5 @@
+{
+  "version": "0.3.0",
+  "minApp": "0.3.0",
+  "files": ["index.html", "style.css", "core.js", "effects.js", "app.js"]
+}

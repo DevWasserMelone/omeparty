@@ -74,6 +74,15 @@ h3 { font-size: 15px; }
 }
 .dlg .env-warning { margin: 0 0 10px; }
 
+.update-bar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 12px 18px 0; padding: 10px 14px; border-radius: var(--radius);
+  background: rgba(80, 160, 255, .12); border: 1px solid rgba(80, 160, 255, .5); color: #cfe4ff;
+}
+.update-bar #updateText { flex: 1; min-width: 200px; }
+.update-progress { width: 180px; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+.update-progress > div { width: 0; height: 100%; background: #50a0ff; transition: width .2s; }
+
 main { padding: 16px 18px; max-width: 1700px; margin: 0 auto; }
 
 /* ---------- Basis-Elemente ---------- */

@@ -1751,4 +1751,78 @@ const App = {
   },
 };
 
+/* ---------------------------------------------------------------------
+ * Updater (nur Desktop-App): Web-Updates + App-Updates per Knopfdruck
+ * ------------------------------------------------------------------- */
+const Updater = {
+  api: DESKTOP && DESKTOP.updates,
+  busy: false,
+  webPending: null,
+
+  bar(text, btnText, onClick) {
+    $('#updateText').textContent = text;
+    const b = $('#updateBtn');
+    b.textContent = btnText || '';
+    b.onclick = onClick || null;
+    b.disabled = false;
+    showEl(b, !!btnText);
+    showEl($('#updateBar'), true);
+  },
+
+  init() {
+    if (!this.api) return;
+    $('#btnUpdate').textContent = '⟳ v' + CONFIG.version;
+    $('#btnUpdate').addEventListener('click', () => this.check(true));
+    $('#updateClose').addEventListener('click', () => showEl($('#updateBar'), false));
+    this.api.onProgress(p => {
+      showEl($('#updateProgress'), true);
+      $('#updateProgressFill').style.width = p.pct + '%';
+      $('#updateText').textContent = `App-Update wird geladen … ${p.pct}% (${p.mb} MB)`;
+    });
+    setTimeout(() => this.check(false), 3000);
+    bgTimer.every(() => this.check(false), 30 * 60 * 1000);
+  },
+
+  async check(manual) {
+    if (!this.api || this.busy) return;
+    this.busy = true;
+    if (manual) this.bar('Suche nach Updates …');
+    try {
+      const r = await this.api.check();
+      Log.info(`Update-Check: App v${r.appVersion}, Web v${r.webVersion}` +
+        (r.app && r.app.latest ? `, neueste App v${r.app.latest}` : '') +
+        (r.web && r.web.error ? ` (Web-Fehler: ${r.web.error})` : '') +
+        (r.app && r.app.error ? ` (App-Fehler: ${r.app.error})` : ''));
+      if (r.web && r.web.changed) this.webPending = r.web.version;
+
+      if (r.app && r.app.available) {
+        if (r.app.canInstall) {
+          this.bar(`App-Update v${r.app.latest} verfügbar (${r.app.sizeMb} MB). Die App startet danach neu.`, '⬇ Jetzt updaten', () => this.installApp());
+        } else {
+          this.bar(`App-Update v${r.app.latest} verfügbar – bitte neue OmeParty.exe von der Webseite laden.`);
+        }
+      } else if (this.webPending) {
+        if (!App.role) { location.reload(); return; }       // noch in keinem Raum → direkt neu laden
+        this.bar(`Update v${this.webPending} ist bereit.`, '⟳ Neu laden', () => location.reload());
+      } else if (manual) {
+        const err = (r.web && r.web.error) || (r.app && r.app.error);
+        this.bar(err ? `Update-Prüfung fehlgeschlagen: ${err}` : `Alles aktuell (v${r.appVersion}).`);
+      }
+    } catch (e) {
+      Log.warn('Update-Check fehlgeschlagen: ' + e.message);
+      if (manual) this.bar('Update-Prüfung fehlgeschlagen: ' + e.message);
+    } finally { this.busy = false; }
+  },
+
+  async installApp() {
+    if (App.role === 'host' && !confirm('Die App wird für das Update neu gestartet – der Raum wird geschlossen. Fortfahren?')) return;
+    $('#updateBtn').disabled = true;
+    this.bar('App-Update wird geladen …');
+    const r = await this.api.installApp();
+    if (r.ok) this.bar(`Update v${r.version} wird installiert – OmeParty startet gleich neu …`);
+    else { showEl($('#updateProgress'), false); this.bar('Update fehlgeschlagen: ' + r.error, 'Nochmal versuchen', () => this.installApp()); }
+  },
+};
+
 App.init();
+Updater.init();
