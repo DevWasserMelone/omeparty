@@ -597,8 +597,8 @@ const Engine = {
 
     try {
       this.outStream = this.canvas.captureStream(CONFIG.fps);
-      if (Sfx.streamDest) for (const t of Sfx.streamDest.stream.getAudioTracks()) this.outStream.addTrack(t);
-      Log.ok(`Output-Stream erstellt: ${this.outStream.getVideoTracks().length} Video- + ${this.outStream.getAudioTracks().length} Audio-Track(s)`);
+      // bewusst KEIN Audio: Ton läuft über Discord, die App teilt nur Bild
+      Log.ok(`Output-Stream erstellt: ${this.outStream.getVideoTracks().length} Video-Track (ohne Audio)`);
     } catch (e) {
       Log.error('canvas.captureStream() fehlgeschlagen: ' + e.message);
     }
@@ -626,6 +626,7 @@ const Engine = {
     } catch (e) {
       if (!this._errLogged) { this._errLogged = true; Log.error('Render-Fehler (weitere werden unterdrückt): ' + e.message); }
     }
+    if (this.onFrame) { try { this.onFrame(); } catch (e) { /* VCam-Fehler stören den Render-Loop nicht */ } }
     this.frameNo++;
     this._fpsFrames++;
     const now = performance.now();
@@ -838,8 +839,24 @@ const Engine = {
 /* ---------------------------------------------------------------------
  * Kamera (HOST)
  * ------------------------------------------------------------------- */
+const VIRTUAL_CAM_RE = /virtual|obs|omeparty|manycam|xsplit|snap camera|splitcam|vcam/i;
+
 const Camera = {
   stream: null,
+  cams: [],
+  retryTimer: null,
+  wanted: false,           // soll laufen → bei „belegt“ automatisch neu versuchen
+  starting: false,
+
+  isVirtual(label) { return VIRTUAL_CAM_RE.test(label || ''); },
+
+  status(text, kind) {
+    const el = $('#camStatus');
+    if (!el) return;
+    el.textContent = text || '';
+    el.dataset.kind = kind || '';
+    showEl(el, !!text);
+  },
 
   async list() {
     const sel = $('#selCamera');
@@ -852,14 +869,26 @@ const Camera = {
       const prev = sel.value;
       const devs = await navigator.mediaDevices.enumerateDevices();
       const cams = devs.filter(d => d.kind === 'videoinput');
+      // echte Kameras zuerst, virtuelle (OBS …) ans Ende
+      cams.sort((a, b) => this.isVirtual(a.label) - this.isVirtual(b.label));
+      this.cams = cams;
       sel.replaceChildren();
       if (!cams.length) {
         sel.append(h('option', { value: '', text: '(keine Kamera gefunden)' }));
         Log.warn('Keine Videoeingänge gefunden');
         return;
       }
-      cams.forEach((d, i) => sel.append(h('option', { value: d.deviceId, text: d.label || `Kamera ${i + 1}` })));
-      if (prev && cams.some(d => d.deviceId === prev)) sel.value = prev;
+      cams.forEach((d, i) => sel.append(h('option', {
+        value: d.deviceId,
+        text: (d.label || `Kamera ${i + 1}`) + (this.isVirtual(d.label) ? '  (virtuell)' : ''),
+      })));
+      let saved = '';
+      try { saved = localStorage.getItem('omeparty.camLabel') || ''; } catch { /* egal */ }
+      const pick = (prev && cams.find(d => d.deviceId === prev))
+        || (saved && cams.find(d => d.label === saved))
+        || cams.find(d => d.label && !this.isVirtual(d.label))
+        || cams[0];
+      sel.value = pick.deviceId;
       const noLabels = cams.every(d => !d.label);
       Log.info(`${cams.length} Kamera(s) gefunden${noLabels ? ' – Namen erscheinen erst nach Kamera-Freigabe' : ''}`,
         cams.map(d => d.label || '(ohne Label)'));
@@ -868,14 +897,46 @@ const Camera = {
     }
   },
 
-  async start() {
+  /** Automatisch die echte Kamera holen – bei „belegt“ alle 3 s neu versuchen */
+  async auto() {
+    this.wanted = true;
+    await this.list();
+    if (this.cams.length && this.cams.every(d => !d.label)) {
+      // Ohne Freigabe kennen wir die Namen nicht → kurz anfragen, dann echte Kamera wählen
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        s.getTracks().forEach(t => t.stop());
+      } catch { /* Fehler meldet start() gleich ausführlich */ }
+      await this.list();
+    }
+    return this.start({ auto: true });
+  },
+
+  scheduleRetry() {
+    clearTimeout(this.retryTimer);
+    if (!this.wanted || this.stream) return;
+    this.retryTimer = setTimeout(() => { if (this.wanted && !this.stream) this.start({ auto: true, retry: true }); }, 3000);
+  },
+
+  async start(opts = {}) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       Log.error('getUserMedia nicht verfügbar (unsicherer Kontext?). Über http://localhost öffnen.');
       toast('Kamera-API nicht verfügbar – siehe Debug-Log', 'err');
       return;
     }
+    if (this.starting) return;
+    this.wanted = true;
+    clearTimeout(this.retryTimer);
     const id = $('#selCamera').value;
+    const chosen = this.cams.find(d => d.deviceId === id);
+    if (chosen && this.isVirtual(chosen.label) && typeof VCam !== 'undefined' && VCam.on && /obs|omeparty/i.test(chosen.label)) {
+      toast(`„${chosen.label}“ ist dein eigenes Ausgabebild – bitte die echte Kamera wählen.`, 'warn', 5000);
+      this.status('Bitte die echte Kamera auswählen (nicht die virtuelle).', 'warn');
+      return;
+    }
     this.stop(true);
+    this.wanted = true;
+    this.starting = true;
     const constraints = {
       video: {
         deviceId: id ? { exact: id } : undefined,
@@ -885,22 +946,45 @@ const Camera = {
       },
       audio: false,
     };
-    Log.info('getUserMedia() angefragt …', { deviceId: id || '(Standard)' });
+    if (!opts.retry) Log.info('getUserMedia() angefragt …', { deviceId: id || '(Standard)' });
     try {
       this.stream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (e) {
+      this.starting = false;
+      const busy = e.name === 'NotReadableError' || e.name === 'AbortError';
       const hints = {
         NotAllowedError: 'Berechtigung verweigert – Kamera-Symbol in der Adressleiste prüfen.',
-        NotReadableError: 'Kamera ist belegt (andere App / anderer Browser?) oder Treiberproblem.',
+        NotReadableError: 'Kamera ist belegt – meist hat Ome.tv im Browser sie offen.',
+        AbortError: 'Kamera ist belegt – meist hat Ome.tv im Browser sie offen.',
         OverconstrainedError: 'Gewählte Kamera nicht mehr verfügbar – Liste neu laden (↻).',
         NotFoundError: 'Keine passende Kamera gefunden.',
       };
-      Log.error(`getUserMedia fehlgeschlagen: ${e.name} – ${e.message}`, hints[e.name] || '');
-      toast(`Kamera-Fehler: ${hints[e.name] || e.name}`, 'err', 5000);
+      if (busy) {
+        // nur beim ersten Mal melden, dann still weiter probieren
+        if (!opts.retry) {
+          Log.warn(`Kamera belegt (${e.name}) → neuer Versuch alle 3 s`);
+          toast('Kamera ist belegt – ich versuche es automatisch weiter. Im Browser bei Ome „OmeParty Kamera“ wählen!', 'warn', 7000);
+        }
+        this.status('⏳ Kamera belegt – wähle bei Ome im Browser „OmeParty Kamera“ (oder schließe den Ome-Tab kurz). Neuer Versuch läuft automatisch …', 'warn');
+        this.scheduleRetry();
+      } else {
+        this.wanted = false;
+        Log.error(`getUserMedia fehlgeschlagen: ${e.name} – ${e.message}`, hints[e.name] || '');
+        toast(`Kamera-Fehler: ${hints[e.name] || e.name}`, 'err', 5000);
+        this.status('Kamera-Fehler: ' + (hints[e.name] || e.name), 'err');
+      }
       return;
     }
+    this.starting = false;
     const track = this.stream.getVideoTracks()[0];
-    track.onended = () => { Log.warn('Kamera-Track wurde beendet (Gerät getrennt?)'); };
+    try { localStorage.setItem('omeparty.camLabel', track.label); } catch { /* egal */ }
+    this.status('');
+    track.onended = () => {
+      Log.warn('Kamera-Track wurde beendet (Gerät getrennt?) → neuer Versuch');
+      this.stream = null;
+      if (Engine.video) Engine.video.srcObject = null;
+      this.scheduleRetry();
+    };
     Engine.video.srcObject = this.stream;
     try { await Engine.video.play(); } catch (e) { Log.warn('video.play(): ' + e.message); }
     const s = track.getSettings();
@@ -911,6 +995,7 @@ const Camera = {
   },
 
   stop(silent) {
+    if (!silent) { this.wanted = false; clearTimeout(this.retryTimer); this.status(''); }
     if (!this.stream) return;
     for (const t of this.stream.getTracks()) t.stop();
     this.stream = null;

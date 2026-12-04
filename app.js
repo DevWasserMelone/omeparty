@@ -673,7 +673,8 @@ const Host = {
     Settings.apply();
     Engine.init();
     Output.init();
-    Camera.list();
+    VCam.init();
+    Camera.auto();                           // echte Kamera automatisch holen (bei „belegt“: weiter versuchen)
     Custom.restore();
     ChatView.setAll([]);
     UI.syncVoteControls();
@@ -1546,6 +1547,15 @@ const UI = {
     $('#btnOpenViewerTab2').addEventListener('click', openViewerTab);
     $('#btnRefreshCams').addEventListener('click', () => Camera.list());
     $('#btnStartCam').addEventListener('click', () => Camera.start());
+    $('#selCamera').addEventListener('change', () => { if (Camera.wanted || Camera.stream) Camera.start(); });
+    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+      navigator.mediaDevices.addEventListener('devicechange', async () => {
+        if (App.role !== 'host') return;
+        await Camera.list();
+        VCam.refresh();
+        if (Camera.wanted && !Camera.stream) Camera.start({ auto: true, retry: true });
+      });
+    }
     $('#btnStopCam').addEventListener('click', () => Camera.stop());
     $('#selVoteMode').addEventListener('change', e => Ctl.run('setSettings', { patch: { voteMode: e.target.value } }));
     $('#inpVoteFixed').addEventListener('change', e => Ctl.run('setSettings', { patch: { voteFixed: e.target.value } }));
@@ -1748,6 +1758,143 @@ const App = {
     }
     Log.info('Status-Dump:\n' + JSON.stringify(s, null, 2));
     Log.setOpen(true);
+  },
+};
+
+/* ---------------------------------------------------------------------
+ * Virtuelle Kamera (nur Desktop-App): Live-Bild inkl. Effekte → „OBS Virtual Camera“
+ * ------------------------------------------------------------------- */
+function rgbaToNv12(src, W, H, out) {
+  const ySize = W * H;
+  for (let i = 0, p = 0; i < ySize; i++, p += 4) {
+    out[i] = ((66 * src[p] + 129 * src[p + 1] + 25 * src[p + 2] + 128) >> 8) + 16;
+  }
+  const row = W * 4;
+  let o = ySize;
+  for (let y = 0; y < H; y += 2) {
+    for (let x = 0; x < W; x += 2) {
+      const p = y * row + x * 4, q = p + row;
+      const r = (src[p] + src[p + 4] + src[q] + src[q + 4]) >> 2;
+      const g = (src[p + 1] + src[p + 5] + src[q + 1] + src[q + 5]) >> 2;
+      const b = (src[p + 2] + src[p + 6] + src[q + 2] + src[q + 6]) >> 2;
+      out[o++] = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+      out[o++] = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+    }
+  }
+}
+
+const VCam = {
+  api: DESKTOP && DESKTOP.vcam,
+  on: false,
+  busy: false,
+  cv: null, cx: null, buf: null,
+  inited: false,
+
+  pref() { try { return localStorage.getItem('omeparty.vcam') !== '0'; } catch { return true; } },
+  setStatus(text, kind) { const el = $('#vcamStatus'); el.textContent = text; el.dataset.kind = kind || ''; },
+
+  init() {
+    if (!this.api || this.inited) return;
+    this.inited = true;
+    const chk = $('#chkVcam');
+    chk.checked = this.pref();
+    chk.addEventListener('change', () => {
+      try { localStorage.setItem('omeparty.vcam', chk.checked ? '1' : '0'); } catch { /* egal */ }
+      if (chk.checked) this.start(); else this.stop();
+    });
+    Engine.onFrame = () => this.push();
+    $('#btnVcamSetup').addEventListener('click', () => this.setup());
+    if (chk.checked) this.start();
+  },
+
+  camName: 'OmeParty Kamera',
+  installed: null,
+
+  async checkInstall() {
+    try {
+      const st = await this.api.state();
+      this.camName = st.named ? st.name : (st.name || 'OBS Virtual Camera');
+      this.installed = st.installed && st.named;
+    } catch { this.installed = false; }
+    showEl($('#btnVcamSetup'), !this.installed);
+    return this.installed;
+  },
+
+  async setup() {
+    const b = $('#btnVcamSetup');
+    b.disabled = true;
+    this.setStatus('Windows fragt jetzt nach Admin-Rechten (nur einmal) …');
+    toast('Bitte die Windows-Abfrage mit „Ja“ bestätigen – die OmeParty Kamera wird eingerichtet.', 'info', 6000);
+    let r;
+    try { r = await this.api.setup(); } catch (e) { r = { ok: false, error: e.message }; }
+    b.disabled = false;
+    if (!r.ok) {
+      Log.warn('Kamera-Einrichtung: ' + r.error);
+      this.setStatus(r.error, 'err');
+      showEl(b, true);
+      return false;
+    }
+    Log.ok('OmeParty Kamera eingerichtet');
+    toast('✔ OmeParty Kamera ist eingerichtet! Browser einmal neu starten, dann bei Ome auswählen.', 'ok', 8000);
+    await this.checkInstall();
+    await Camera.list();
+    this.refresh();
+    return true;
+  },
+
+  refresh() {
+    if (this.installed === false) {
+      this.setStatus(this.on ? 'läuft – Kamera noch nicht eingerichtet →' : 'Kamera noch nicht eingerichtet →', 'err');
+      return;
+    }
+    if (!this.on) return;
+    this.setStatus(`✔ läuft → bei Ome im Browser die Kamera „${this.camName}“ wählen`, 'ok');
+  },
+
+  async start() {
+    if (!this.api || this.on || this.busy) return;
+    this.busy = true;
+    this.setStatus('startet …');
+    const { W, H } = Engine;
+    let r;
+    try { r = await this.api.start({ w: W, h: H, fps: CONFIG.fps }); } catch (e) { r = { ok: false, error: e.message }; }
+    this.busy = false;
+    if (!r.ok) {
+      this.setStatus(r.error, 'err');
+      Log.error('Virtuelle Kamera: ' + r.error);
+      toast('Virtuelle Kamera: ' + r.error, 'err', 7000);
+      return;
+    }
+    this.cv = document.createElement('canvas');
+    this.cv.width = W; this.cv.height = H;
+    this.cx = this.cv.getContext('2d', { willReadFrequently: true, alpha: false });
+    this.buf = new Uint8Array(W * H * 3 / 2);
+    this.on = true;
+    Log.ok(`Virtuelle Kamera aktiv (${W}×${H})`);
+    await this.checkInstall();
+    this.refresh();
+    if (!this.installed) {
+      // einmalig automatisch einrichten (danach nur noch per Knopf)
+      let asked = false;
+      try { asked = localStorage.getItem('omeparty.vcamSetupAsked') === '1'; localStorage.setItem('omeparty.vcamSetupAsked', '1'); } catch { /* egal */ }
+      if (!asked) this.setup();
+    }
+  },
+
+  async stop() {
+    if (!this.on) return;
+    this.on = false;
+    try { await this.api.stop(); } catch { /* egal */ }
+    this.setStatus('aus');
+    Log.info('Virtuelle Kamera gestoppt');
+  },
+
+  push() {
+    if (!this.on || !Engine.canvas) return;
+    const { W, H } = Engine;
+    this.cx.drawImage(Engine.canvas, 0, 0, W, H);
+    rgbaToNv12(this.cx.getImageData(0, 0, W, H).data, W, H, this.buf);
+    this.api.frame(this.buf);
   },
 };
 

@@ -5,7 +5,7 @@
 'use strict';
 
 const CONFIG = {
-  version: '0.3.0',
+  version: '0.4.0',
   peerPrefix: 'omeparty-v2-',   // wird vor den Raum-Code gesetzt → Peer-ID des Hosts
   width: 1280,
   height: 720,
@@ -122,9 +122,12 @@ function setPill(id, text, kind = '') {
 function toast(msg, kind = 'info', ms = 3200) {
   const box = $('#toasts');
   if (!box) return;
+  // gleiche Meldung schon sichtbar → nicht stapeln, nur länger anzeigen
+  const same = Array.from(box.children).find(el => el.textContent === msg && !el.classList.contains('out'));
+  if (same) { clearTimeout(same._t); same._t = setTimeout(() => { same.classList.add('out'); setTimeout(() => same.remove(), 300); }, ms); return; }
   const t = h('div', { class: `toast ${kind}`, text: msg });
   box.append(t);
-  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, ms);
+  t._t = setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, ms);
 }
 
 function normalizeCode(raw) {
