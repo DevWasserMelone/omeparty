@@ -1793,24 +1793,14 @@ const App = {
 };
 
 /* ---------------------------------------------------------------------
- * Virtuelle Kamera (nur Desktop-App): Live-Bild inkl. Effekte → „OBS Virtual Camera“
+ * Virtuelle Kamera (nur Desktop-App): Live-Bild inkl. Effekte → eigener Treiber „OmeParty Kamera“
  * ------------------------------------------------------------------- */
-function rgbaToNv12(src, W, H, out) {
-  const ySize = W * H;
-  for (let i = 0, p = 0; i < ySize; i++, p += 4) {
-    out[i] = ((66 * src[p] + 129 * src[p + 1] + 25 * src[p + 2] + 128) >> 8) + 16;
-  }
-  const row = W * 4;
-  let o = ySize;
-  for (let y = 0; y < H; y += 2) {
-    for (let x = 0; x < W; x += 2) {
-      const p = y * row + x * 4, q = p + row;
-      const r = (src[p] + src[p + 4] + src[q] + src[q + 4]) >> 2;
-      const g = (src[p + 1] + src[p + 5] + src[q + 1] + src[q + 5]) >> 2;
-      const b = (src[p + 2] + src[p + 6] + src[q + 2] + src[q + 6]) >> 2;
-      out[o++] = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
-      out[o++] = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
-    }
+/** RGBA (Canvas) → BGR 24 Bit, oberste Zeile zuerst (Format des OmeParty-Treibers) */
+function rgbaToBgr(src, out) {
+  for (let p = 0, o = 0, n = src.length; p < n; p += 4, o += 3) {
+    out[o] = src[p + 2];
+    out[o + 1] = src[p + 1];
+    out[o + 2] = src[p];
   }
 }
 
@@ -1844,7 +1834,7 @@ const VCam = {
   async checkInstall() {
     try {
       const st = await this.api.state();
-      this.camName = st.named ? st.name : (st.name || 'OBS Virtual Camera');
+      this.camName = st.name || 'OmeParty Kamera';
       this.installed = st.installed && st.named;
     } catch { this.installed = false; }
     showEl($('#btnVcamSetup'), !this.installed);
@@ -1899,7 +1889,7 @@ const VCam = {
     this.cv = document.createElement('canvas');
     this.cv.width = W; this.cv.height = H;
     this.cx = this.cv.getContext('2d', { willReadFrequently: true, alpha: false });
-    this.buf = new Uint8Array(W * H * 3 / 2);
+    this.buf = new Uint8Array(W * H * 3);
     this.on = true;
     Log.ok(`Virtuelle Kamera aktiv (${W}×${H})`);
     await this.checkInstall();
@@ -1907,7 +1897,8 @@ const VCam = {
     if (!this.installed) {
       // einmalig automatisch einrichten (danach nur noch per Knopf)
       let asked = false;
-      try { asked = localStorage.getItem('omeparty.vcamSetupAsked') === '1'; localStorage.setItem('omeparty.vcamSetupAsked', '1'); } catch { /* egal */ }
+      // v2 = eigener Treiber (ab v0.6) → wer schon die alte OBS-Variante eingerichtet hat, wird einmal neu gefragt
+      try { asked = localStorage.getItem('omeparty.vcamSetupAsked2') === '1'; localStorage.setItem('omeparty.vcamSetupAsked2', '1'); } catch { /* egal */ }
       if (!asked) this.setup();
     }
   },
@@ -1924,7 +1915,7 @@ const VCam = {
     if (!this.on || !Engine.canvas) return;
     const { W, H } = Engine;
     this.cx.drawImage(Engine.canvas, 0, 0, W, H);
-    rgbaToNv12(this.cx.getImageData(0, 0, W, H).data, W, H, this.buf);
+    rgbaToBgr(this.cx.getImageData(0, 0, W, H).data, this.buf);
     this.api.frame(this.buf);
   },
 };
