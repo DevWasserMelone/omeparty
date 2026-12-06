@@ -388,7 +388,7 @@ details.fold-plain summary { cursor: pointer; }
 .shot-btns .btn { padding: 9px 6px; }
 .toggles { gap: 4px 14px; margin: 4px 0 0; }
 .toggles .check { margin: 0; font-size: 12px; }
-#shotSource { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#shotSource { max-width: none; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .media-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .media-list:empty { display: none; }
 .media-list li { position: relative; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); background: #000; aspect-ratio: 16 / 9; }
@@ -418,3 +418,86 @@ body:not(.acc-admin) .acc-admin-only { display: none !important; }
 #btnAccounts .badge { margin-left: 4px; }
 .acc-sub { margin: 12px 0 6px; font-size: 14px; }
 #regForm .btn.ghost, #loginAccForm #btnShowReg { margin-top: 8px; }
+
+/* Spiegel-Bereich */
+.opp-dlg { width: min(960px, 96vw); }
+.opp-canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: 62vh; margin: 0 auto; background: #000; border-radius: 8px; cursor: crosshair; touch-action: none; }
+.media-list .m-del { position: absolute; top: 2px; right: 2px; z-index: 2; padding: 0 4px; font-size: 11px; line-height: 16px; border-radius: 4px; border: 1px solid rgba(255, 77, 94, .7); background: rgba(0, 0, 0, .7); color: #fff; cursor: pointer; opacity: .75; }
+.media-list .m-del:hover { opacity: 1; background: var(--danger); }
+
+/* =====================================================================
+ * Raum passt immer ins Fenster – nichts scrollt die Seite, nur Listen
+ * ===================================================================== */
+body.in-room { height: 100vh; overflow: hidden; display: flex; flex-direction: column; padding-bottom: 0; min-height: 0; }
+body.in-room .topbar { position: static; flex: none; padding: 6px 14px; }
+body.in-room #envWarning, body.in-room #updateBar { flex: none; margin: 6px 14px 0; }
+body.in-room main { flex: 1; min-height: 0; width: 100%; max-width: none; display: flex; flex-direction: column; padding: 8px 12px calc(40px + 6px); }
+body.in-room.debug-open main { padding-bottom: calc(var(--debug-h) + 46px); }
+body.in-room #screenRoom { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+body.in-room .stats-bar { flex: none; margin-bottom: 8px; padding: 4px 12px; }
+body.in-room .room-grid { flex: 1; min-height: 0; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
+body.in-room .area-stage, body.in-room .area-ctl, body.in-room .area-chat { min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; gap: 8px; }
+
+/* Bühne: Bild füllt den Platz, immer ganz sichtbar */
+body.in-room .area-stage { overflow: hidden; }
+body.in-room .area-stage .stage { flex: 1; min-height: 120px; display: flex; align-items: center; justify-content: center; }
+body.in-room .stage canvas, .ome-view video { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; display: block; }
+body.in-room #camFold { flex: none; max-height: 45%; overflow-y: auto; }
+.ome-view { position: relative; background: #000; }
+.ome-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 15px; text-align: center; padding: 20px; }
+
+/* Chats teilen sich die Höhe */
+body.in-room .area-chat { overflow: hidden; }
+body.in-room .chat-card { flex: 1.3; min-height: 0; }
+body.in-room .ome-chat-card { flex: 1; }
+body.in-room .chat-list, body.in-room.role-host .chat-list, body.in-room .chat-list.ome { flex: 1; height: auto; min-height: 40px; }
+
+/* Steuerung kompakt */
+body.in-room .skip-btn { padding: 10px; font-size: 22px; }
+body.in-room .card { padding: 8px 10px; }
+body.in-room .media-list { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
+body.in-room .media-list li:nth-child(n+9) { display: none; }
+
+/* Gleiche Aufteilung für Host und Zuschauer: Ome/Bild | Steuerung | Chats */
+body.in-room.role-viewer .room-grid { grid-template-columns: minmax(0, 1fr) 320px 330px; grid-template-areas: "stage ctl chat"; max-width: none; }
+body.in-room.role-host .room-grid { grid-template-columns: minmax(0, 1fr) 320px 330px; grid-template-areas: "stage ctl chat"; }
+@media (max-width: 1250px) {
+  body.in-room.role-host .room-grid, body.in-room.role-viewer .room-grid {
+    grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-areas: "stage ctl" "chat ctl";
+  }
+  body.in-room .area-chat { flex-direction: row; }
+  body.in-room .area-chat > .card { flex: 1; min-width: 0; }
+}
+@media (max-width: 760px) {
+  body.in-room.role-host .room-grid, body.in-room.role-viewer .room-grid {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "stage" "ctl" "chat";
+  }
+  body.in-room .stats-bar .stat:not(.room):not(.big) { display: none; }
+}
+@media (max-height: 920px) {
+  body.in-room .area-ctl { gap: 6px; }
+  body.in-room .shot-btns .btn { padding: 6px; }
+  body.in-room .media-list li:nth-child(n+5) { display: none; }
+  body.in-room .stats-bar { gap: 2px 14px; }
+  body.in-room .stat-value { font-size: 14px; }
+  body.in-room .stat.big .stat-value { font-size: 17px; }
+  body.in-room .skip-btn { padding: 7px; font-size: 18px; }
+  body.in-room .fx-btn { min-height: 42px; }
+  body.in-room .keys { display: none; }
+}
+@media (max-height: 920px) {
+  body.in-room .people-list { flex-direction: row; flex-wrap: wrap; }
+  body.in-room .people-list li { padding: 2px 7px; font-size: 12px; }
+  body.in-room .area-ctl h3 { margin-bottom: 4px; }
+}
+@media (max-height: 760px) {
+  body.in-room .skip-card .tight-top { display: none; }      /* Regel-Auswahl gibt es auch im Admin-Menü */
+  body.in-room .skip-line { margin: 5px 2px 3px; }
+  body.in-room .toggles .check { font-size: 11px; }
+  body.in-room #shotStatus { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+/* „Im Raum“ nimmt nur den Rest der Spalte und scrollt notfalls selbst */
+body.in-room .area-ctl > * { flex: none; }
+body.in-room .area-ctl > .card:last-child { flex: 1 1 0; min-height: 58px; overflow-y: auto; scrollbar-width: thin; }

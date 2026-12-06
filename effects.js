@@ -6,15 +6,7 @@
  * ------------------------------------------------------------------- */
 const EFFECTS = [
   { id: 'flashbang', name: 'Flashbang', icon: '⚪', key: '1' },
-  { id: 'jumpscare', name: 'Jumpscare', icon: '👹', key: '2' },
-  { id: 'fbi', name: 'FBI Open Up', icon: '🚨', key: '3' },
-  { id: 'wasted', name: 'GTA Wasted', icon: '💀', key: '4' },
-  { id: 'glitch', name: 'VHS / Glitch', icon: '📼', key: '5' },
-  { id: 'facezoom', name: 'Face-Zoom', icon: '🔍', key: '6' },
-  { id: 'nuke', name: 'Nuke', icon: '☢️', key: '7' },
-  { id: 'pixelate', name: 'Zensur', icon: '🟪', key: '8', toggle: true },
-  { id: 'invert', name: 'Invert', icon: '🌗', key: '9', toggle: true },
-  { id: 'mirror', name: 'Spiegeln', icon: '🪞', key: '0', toggle: true },
+  { id: 'oppmirror', name: 'Spiegel Gegenüber', icon: '🪞', key: '2', toggle: true },
 ];
 const EFFECT_BY_ID = Object.fromEntries(EFFECTS.map(e => [e.id, e]));
 
@@ -197,41 +189,6 @@ const SOUNDS = {
     Sfx.tone({ type: 'sine', f: 120, f2: 35, dur: 0.6, vol: 0.9 });
     Sfx.tone({ type: 'sine', f: 4100, dur: 4.4, vol: 0.16, attack: 0.08, hold: 1.4 }); // Tinnitus
   },
-  jumpscare() {
-    Sfx.noise({ dur: 1.5, vol: 0.9, type: 'bandpass', f: 1800, q: 0.6, dist: 400, hold: 0.8 });
-    Sfx.tone({ type: 'sawtooth', f: 520, f2: 1500, dur: 1.3, vol: 0.5, dist: 300, hold: 0.6 });
-    Sfx.tone({ type: 'sawtooth', f: 70, f2: 40, dur: 1.5, vol: 0.7, dist: 200, hold: 0.7 });
-    Sfx.tone({ type: 'square', f: 1210, f2: 880, dur: 1.1, vol: 0.25, dist: 100 });
-  },
-  fbi() {
-    for (let i = 0; i < 3; i++) {                     // Klopfen an der Tür
-      Sfx.tone({ t: i * 0.22, type: 'sine', f: 95, f2: 45, dur: 0.18, vol: 1 });
-      Sfx.noise({ t: i * 0.22, dur: 0.12, vol: 0.6, f: 700 });
-    }
-    Sfx.siren(0.75, 4.3);
-  },
-  wasted() {
-    Sfx.tone({ type: 'sine', f: 260, f2: 50, dur: 2.8, vol: 0.55, attack: 0.02, hold: 0.4 });
-    Sfx.tone({ type: 'triangle', f: 130, f2: 32, dur: 3, vol: 0.5 });
-    Sfx.noise({ t: 0.8, dur: 2.2, vol: 0.35, f: 400, f2: 80, attack: 0.01 });
-    Sfx.tone({ t: 0.8, type: 'sine', f: 65, f2: 28, dur: 1.9, vol: 0.9 });
-  },
-  glitch() {
-    for (let i = 0; i < 16; i++) {
-      Sfx.tone({ t: i * 0.11 + rand(0, 0.05), type: 'square', f: rand(150, 2400), dur: rand(0.03, 0.09), vol: 0.12 });
-    }
-    Sfx.noise({ dur: 1.8, vol: 0.12, type: 'highpass', f: 3000, attack: 0.01, hold: 1.3 });
-  },
-  facezoom() {
-    Sfx.tone({ type: 'sine', f: 320, f2: 38, dur: 1.1, vol: 0.9 });
-    Sfx.noise({ dur: 0.35, vol: 0.5, f: 500, f2: 60 });
-    Sfx.tone({ type: 'sawtooth', f: 55, dur: 0.9, vol: 0.35, dist: 50, attack: 0.01, hold: 0.3 });
-  },
-  nuke() {
-    Sfx.noise({ dur: 4.5, vol: 1, f: 2200, f2: 60, hold: 0.3, dist: 30 });
-    Sfx.tone({ type: 'sine', f: 70, f2: 22, dur: 3.5, vol: 1, hold: 0.4 });
-    Sfx.tone({ type: 'sawtooth', f: 45, f2: 25, dur: 2.5, vol: 0.4, dist: 120 });
-  },
   toggle() {
     Sfx.tone({ type: 'sine', f: 880, f2: 1320, dur: 0.08, vol: 0.08, dest: Sfx.monitorBus });
   },
@@ -247,96 +204,6 @@ const SOUNDS = {
  *  overlay(ctx, p, el, st, E) → zeichnet über das Kamerabild
  *  p = Fortschritt 0..1, el = vergangene ms
  * ------------------------------------------------------------------- */
-function drawJumpFace(ctx, W, H, el) {
-  const bg = ctx.createRadialGradient(W / 2, H / 2, 50, W / 2, H / 2, W * 0.7);
-  bg.addColorStop(0, 'rgba(70,0,0,0.88)');
-  bg.addColorStop(1, 'rgba(0,0,0,0.97)');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
-
-  const pulse = 1 + Math.sin(el / 40) * 0.04 + Math.min(el / 1300, 1) * 0.25;
-  const cx = W / 2 + rand(-12, 12), cy = H / 2 + 10 + rand(-10, 10);
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(pulse, pulse);
-
-  // Kopf
-  const hg = ctx.createRadialGradient(0, -60, 40, 0, 0, 330);
-  hg.addColorStop(0, '#ebe4d0');
-  hg.addColorStop(0.6, '#968b7a');
-  hg.addColorStop(1, '#241e1a');
-  ctx.fillStyle = hg;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 220, 290, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Augenhöhlen
-  ctx.fillStyle = '#050000';
-  for (const sx of [-88, 88]) {
-    ctx.beginPath();
-    ctx.ellipse(sx, -70, 60, 78, sx < 0 ? 0.25 : -0.25, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  // Glühende Pupillen
-  ctx.shadowColor = '#ff0000';
-  ctx.shadowBlur = 30;
-  ctx.fillStyle = '#ff2020';
-  for (const sx of [-88, 88]) {
-    ctx.beginPath();
-    ctx.arc(sx + rand(-4, 4), -60 + rand(-3, 3), 11, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.shadowBlur = 0;
-
-  // Blutige Tränen
-  ctx.strokeStyle = 'rgba(140,0,0,0.9)';
-  ctx.lineWidth = 7;
-  ctx.lineCap = 'round';
-  for (const sx of [-88, 88]) {
-    ctx.beginPath();
-    ctx.moveTo(sx - 8, 0);
-    ctx.lineTo(sx - 12, 60 + (el / 10) % 80);
-    ctx.stroke();
-  }
-
-  // Nase
-  ctx.fillStyle = '#1a0f0f';
-  for (const sx of [-14, 14]) {
-    ctx.beginPath();
-    ctx.ellipse(sx, 45, 8, 18, sx < 0 ? 0.3 : -0.3, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Mund + Zähne
-  const open = 1 + Math.sin(el / 60) * 0.15;
-  const mrx = 105, mry = 90 * open, my = 160;
-  ctx.fillStyle = '#000';
-  ctx.beginPath();
-  ctx.ellipse(0, my, mrx, mry, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#e6e0c8';
-  for (let i = -4; i <= 4; i++) {
-    const x = i * 22;
-    const edge = mry * Math.sqrt(Math.max(0, 1 - (x / mrx) ** 2));
-    ctx.beginPath();                                   // oben
-    ctx.moveTo(x - 10, my - edge + 2);
-    ctx.lineTo(x + 10, my - edge + 2);
-    ctx.lineTo(x, my - edge + 34);
-    ctx.fill();
-    ctx.beginPath();                                   // unten
-    ctx.moveTo(x - 10, my + edge - 2);
-    ctx.lineTo(x + 10, my + edge - 2);
-    ctx.lineTo(x, my + edge - 30);
-    ctx.fill();
-  }
-  ctx.restore();
-
-  if (Math.random() < 0.25) {
-    ctx.fillStyle = 'rgba(255,0,0,0.25)';
-    ctx.fillRect(0, 0, W, H);
-  }
-}
-
 const FX = {
   flashbang: {
     dur: 4500,
@@ -353,192 +220,7 @@ const FX = {
     },
   },
 
-  jumpscare: {
-    dur: 1800,
-    k(el) { return el < 1300 ? 1 : Math.max(0, 1 - (el - 1300) / 500); },
-    modify(st, p, el) {
-      const k = this.k(el);
-      st.shakeX += rand(-40, 40) * k;
-      st.shakeY += rand(-30, 30) * k;
-      st.filters.push('contrast(1.6) saturate(0.3)');
-    },
-    overlay(ctx, p, el, st, E) {
-      ctx.globalAlpha = this.k(el);
-      drawJumpFace(ctx, E.W, E.H, el);
-    },
-  },
 
-  fbi: {
-    dur: 5200,
-    modify(st, p, el) {
-      st.shakeX += rand(-10, 10);
-      st.shakeY += rand(-7, 7);
-      if (el < 200) st.zoom *= 1.08;
-    },
-    overlay(ctx, p, el, st, E) {
-      const { W, H } = E;
-      const phase = Math.floor(el / 170) % 2;
-      const fade = p > 0.85 ? (1 - p) / 0.15 : 1;
-      const red = 'rgba(255,26,26,1)', blue = 'rgba(26,77,255,1)';
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = 0.55 * fade;
-      for (const [x, col] of [[W * 0.18, phase ? red : blue], [W * 0.82, phase ? blue : red]]) {
-        const g = ctx.createRadialGradient(x, H * 0.3, 20, x, H * 0.3, W * 0.6);
-        g.addColorStop(0, col);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, W, H);
-      }
-      ctx.globalCompositeOperation = 'source-over';
-      if (el < 150) {
-        ctx.globalAlpha = 1 - el / 150;
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(0, 0, W, H);
-      }
-      ctx.globalAlpha = fade;
-      ctx.font = '900 110px Impact, "Arial Black", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = 10;
-      ctx.strokeStyle = '#000';
-      ctx.fillStyle = phase ? '#fff' : '#ffd400';
-      const tx = W / 2 + rand(-6, 6), ty = H * 0.84 + rand(-4, 4);
-      ctx.strokeText('FBI! OPEN UP!', tx, ty);
-      ctx.fillText('FBI! OPEN UP!', tx, ty);
-    },
-  },
-
-  wasted: {
-    dur: 5500,
-    modify(st, p, el) {
-      st.filters.push('grayscale(1) contrast(1.15) brightness(0.85)');
-      st.zoom *= 1 + 0.22 * easeOut(Math.min(1, el / 2500));
-    },
-    overlay(ctx, p, el, st, E) {
-      if (el < 900) return;
-      const { W, H } = E;
-      const a = clamp((el - 900) / 350, 0, 1) * (p > 0.92 ? (1 - p) / 0.08 : 1);
-      ctx.globalAlpha = a * 0.6;
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, H / 2 - 85, W, 170);
-      ctx.globalAlpha = a;
-      ctx.font = 'bold 150px Pricedown, Impact, "Arial Black", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = 8;
-      ctx.strokeStyle = '#000';
-      ctx.fillStyle = '#d11a2a';
-      ctx.strokeText('WASTED', W / 2, H / 2 + 6);
-      ctx.fillText('WASTED', W / 2, H / 2 + 6);
-    },
-  },
-
-  glitch: {
-    dur: 3200,
-    modify(st) {
-      st.rgb = 8 + Math.random() * 16;
-      if (Math.random() < 0.15) st.shakeX += rand(-25, 25);
-    },
-    overlay(ctx, p, el, st, E) {
-      const { W, H } = E;
-      // horizontale Slice-Verschiebungen
-      for (let i = 0; i < 4; i++) {
-        if (Math.random() < 0.6) {
-          const hh = Math.floor(rand(8, 70));
-          const y = Math.floor(rand(0, H - hh));
-          const dx = rand(-80, 80);
-          ctx.drawImage(E.canvas, 0, y, W, hh, dx, y, W, hh);
-        }
-      }
-      // Rauschen
-      ctx.globalAlpha = 0.22;
-      ctx.globalCompositeOperation = 'overlay';
-      ctx.drawImage(E.noiseFrames[E.frameNo % E.noiseFrames.length], 0, 0, W, H);
-      // Scanlines
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = E.scanPattern;
-      ctx.fillRect(0, 0, W, H);
-      // Tracking-Balken
-      const ty = (el * 0.4) % H;
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.fillRect(0, ty, W, 30);
-      // VHS-OSD
-      ctx.font = 'bold 38px "Courier New", monospace';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillStyle = '#fff';
-      ctx.shadowColor = 'rgba(0,0,0,0.8)';
-      ctx.shadowBlur = 6;
-      ctx.fillText('PLAY ▶', 40, 34);
-      const secs = Math.floor(el / 1000);
-      ctx.fillText(`SP 0:00:${String(secs).padStart(2, '0')}`, 40, H - 76);
-      ctx.shadowBlur = 0;
-    },
-  },
-
-  facezoom: {
-    dur: 2600,
-    modify(st, p, el) {
-      const inT = 200, outT = 400, max = 1.4;
-      let z;
-      if (el < inT) z = 1 + max * easeOut(el / inT);
-      else if (el > this.dur - outT) z = 1 + max * (1 - easeOut((el - (this.dur - outT)) / outT));
-      else z = 1 + max;
-      st.zoom *= z;
-      st.shakeX += rand(-4, 4);
-      st.shakeY += rand(-4, 4);
-      st.filters.push('saturate(1.4) contrast(1.1)');
-    },
-    overlay(ctx, p, el, st, E) {
-      const { W, H } = E;
-      const g = ctx.createRadialGradient(W / 2, H / 2, H * 0.25, W / 2, H / 2, W * 0.65);
-      g.addColorStop(0, 'rgba(0,0,0,0)');
-      g.addColorStop(1, 'rgba(0,0,0,0.75)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, W, H);
-    },
-  },
-
-  nuke: {
-    dur: 5000,
-    modify(st, p) {
-      const k = Math.pow(1 - p, 2);
-      st.shakeX += rand(-70, 70) * k;
-      st.shakeY += rand(-50, 50) * k;
-      st.filters.push(`saturate(${(1 + k * 2).toFixed(2)}) contrast(${(1 + k * 0.5).toFixed(2)}) sepia(${(k * 0.6).toFixed(2)})`);
-    },
-    overlay(ctx, p, el, st, E) {
-      const { W, H } = E;
-      if (el < 180) {
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(0, 0, W, H);
-        return;
-      }
-      const a = Math.max(0, 1 - el / 2500);
-      if (a > 0) {
-        const g = ctx.createRadialGradient(W / 2, H / 2, 10, W / 2, H / 2, W * (0.3 + p * 0.8));
-        g.addColorStop(0, '#fff6d0');
-        g.addColorStop(0.35, '#ff8a00');
-        g.addColorStop(1, 'rgba(255,60,0,0)');
-        ctx.globalAlpha = a;
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, W, H);
-      }
-      const r = el * 0.9, maxR = W * 1.2;
-      if (r < maxR) {
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = `rgba(255,220,150,${((1 - r / maxR) * 0.8).toFixed(3)})`;
-        ctx.lineWidth = 30 * (1 - p) + 4;
-        ctx.beginPath();
-        ctx.arc(W / 2, H / 2, r, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = `rgba(80,40,10,${(0.25 * (1 - p)).toFixed(3)})`;
-      ctx.fillRect(0, 0, W, H);
-    },
-  },
 };
 
 /* ---------------------------------------------------------------------
@@ -552,7 +234,7 @@ const Engine = {
   video: null,
   outStream: null,
   active: new Map(),        // effectId → { start, dur, by }
-  toggles: new Set(),       // pixelate / invert / mirror
+  toggles: new Set(),       // oppmirror
   custom: new Map(),        // mp4Id → { id, name, url, video, srcNode, size, duration }
   customPlaying: null,
   frameNo: 0,
@@ -642,11 +324,12 @@ const Engine = {
     const { ctx, W, H } = this;
     const st = {
       shakeX: 0, shakeY: 0, zoom: 1, filters: [],
-      mirror: this.toggles.has('mirror'),
-      pixel: this.toggles.has('pixelate') ? 26 : 0,
+      mirror: false,
+      pixel: 0,
       rgb: 0,
+      opp: this.toggles.has('oppmirror') ? this.oppSource() : null,
     };
-    if (this.toggles.has('invert')) st.filters.push('invert(1)');
+    if (st.opp) st.mirror = true;            // Spiegel: Gegenüber seitenverkehrt zeigen
 
     const list = [];
     for (const [id, a] of this.active) {
@@ -673,14 +356,15 @@ const Engine = {
     if (st.pixel) {
       const sw = Math.round(W / st.pixel), sh = Math.round(H / st.pixel);
       if (this.small.width !== sw) { this.small.width = sw; this.small.height = sh; }
-      this.drawSource(this.smallCtx, sw, sh, now);
+      this.drawSource(this.smallCtx, sw, sh, now, st.opp);
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(this.small, 0, 0, W, H);
       ctx.imageSmoothingEnabled = true;
     } else {
-      this.drawSource(ctx, W, H, now);
+      this.drawSource(ctx, W, H, now, st.opp);
     }
     ctx.restore();
+    if (this.toggles.has('oppmirror') && !st.opp) this.oppHint();
 
     // 2) RGB-Split (VHS)
     if (st.rgb) this.rgbSplit(Math.round(st.rgb));
@@ -697,7 +381,35 @@ const Engine = {
     }
   },
 
-  drawSource(c, w, hh, now) {
+  /** Gegenüber aus dem live aufgenommenen Ome-Fenster (Bereich aus den Einstellungen) */
+  oppSource() {
+    if (typeof Shot === 'undefined' || !Shot.live()) return null;
+    const v = Shot.video;
+    if (!v || v.readyState < 2 || !v.videoWidth) return null;
+    const r = (Settings.s && Settings.s.oppRect) || { x: 0, y: 0, w: 0.5, h: 1 };
+    return { v, sx: r.x * v.videoWidth, sy: r.y * v.videoHeight, sw: Math.max(8, r.w * v.videoWidth), sh: Math.max(8, r.h * v.videoHeight) };
+  },
+
+  oppHint() {
+    const { ctx, W } = this;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,.6)';
+    ctx.fillRect(0, 0, W, 44);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🪞 Spiegel: erst das Ome-Fenster verbinden', W / 2, 22);
+    ctx.restore();
+  },
+
+  drawSource(c, w, hh, now, opp) {
+    if (opp) {                                 // Bereich füllend (cover) zeichnen
+      const s = Math.max(w / opp.sw, hh / opp.sh);
+      const dw = opp.sw * s, dh = opp.sh * s;
+      c.drawImage(opp.v, opp.sx, opp.sy, opp.sw, opp.sh, (w - dw) / 2, (hh - dh) / 2, dw, dh);
+      return;
+    }
     const v = this.video;
     if (v && v.readyState >= 2 && v.videoWidth) {
       const s = Math.max(w / v.videoWidth, hh / v.videoHeight);
@@ -775,8 +487,11 @@ const Engine = {
     if (!c) { this.customPlaying = null; return; }
     const v = c.video;
     if (v.readyState < 2 || !v.videoWidth) return;
-    const s = Math.max(this.W / v.videoWidth, this.H / v.videoHeight);
+    // ganzes Video sichtbar (contain), Rand schwarz – nichts wird abgeschnitten
+    const s = Math.min(this.W / v.videoWidth, this.H / v.videoHeight);
     const dw = v.videoWidth * s, dh = v.videoHeight * s;
+    this.ctx.fillStyle = '#000';
+    this.ctx.fillRect(0, 0, this.W, this.H);
     this.ctx.drawImage(v, (this.W - dw) / 2, (this.H - dh) / 2, dw, dh);
   },
 

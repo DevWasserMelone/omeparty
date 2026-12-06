@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OmeParty</title>
-  <link rel="stylesheet" href="style.css?v=0.8.3">
+  <link rel="stylesheet" href="style.css?v=0.9.0">
   <!-- PeerJS (öffentlicher PeerJS-Cloud-Signaling-Server) -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
@@ -129,12 +129,17 @@
 
     <div class="room-grid">
       <!-- Bühne: nur Host -->
-      <div class="area-stage host-only">
-        <div class="stage">
+      <div class="area-stage">
+        <div class="stage viewer-only ome-view">
+          <video id="omeView" autoplay muted playsinline></video>
+          <div class="stage-badge">OME – live vom Host</div>
+          <div id="omeViewEmpty" class="ome-empty">📺 Warte auf das Ome-Bild vom Host …</div>
+        </div>
+        <div class="stage host-only">
           <canvas id="stageCanvas" width="1280" height="720"></canvas>
           <div class="stage-badge">LIVE-BILD (geht an Ome.tv)</div>
         </div>
-        <details class="card fold" id="camFold">
+        <details class="card fold host-only" id="camFold">
           <summary>📷 Kamera &amp; Ausgabe <span class="muted small" id="camSummary"></span></summary>
           <div class="row wrap">
             <select id="selCamera" class="grow"><option value="">(Kameras werden geladen …)</option></select>
@@ -178,11 +183,9 @@
         <div class="card" id="shotCard">
           <div class="card-head">
             <h3>📸 Aufnahme</h3>
-            <span class="muted small" id="shotSource">–</span>
-          </div>
-          <div class="row host-only">
-            <button id="btnPickWindow" class="btn small grow" title="Ome-Fenster neu wählen">🎯 Ome-Fenster wählen</button>
-            <button id="btnFindWin" class="btn small desktop-only" title="Prüfen, ob Skip-Knopf und Chatfeld gefunden werden">🔍 Test</button>
+            <span class="muted small grow" id="shotSource">–</span>
+            <button id="btnPickWindow" class="btn small host-only" title="Ome-Fenster wählen">🎯</button>
+            <button id="btnFindWin" class="btn small host-only desktop-only" title="Test: findet die App Skip-Knopf und Chatfeld in Ome?">🔍</button>
           </div>
           <div class="shot-btns">
             <button id="btnShot" class="btn primary" title="Screenshot (Taste P)">📸 Screenshot</button>
@@ -190,8 +193,9 @@
           </div>
           <div class="muted small" id="shotStatus">–</div>
           <div class="row wrap ctl-only toggles">
-            <label class="check"><input type="checkbox" id="chkViewerShots"> Zuschauer dürfen aufnehmen</label>
+            <label class="check" title="Zuschauer dürfen Screenshots &amp; Clips machen"><input type="checkbox" id="chkViewerShots"> Zuschauer-Aufnahmen</label>
             <label class="check"><input type="checkbox" id="chkClipBuffer"> Clip-Puffer</label>
+            <label class="check" title="Zuschauer sehen das Ome-Fenster live"><input type="checkbox" id="chkOmeView"> Ome zeigen</label>
           </div>
           <ul id="mediaList" class="media-list"></ul>
         </div>
@@ -200,12 +204,13 @@
           <div class="card-head">
             <h3>⚡ Effekte</h3>
             <div class="row tight">
+              <button id="btnOppArea" class="btn small host-only" title="Spiegel Gegenüber: Bereich des Gegenübers im Ome-Fenster festlegen">✂</button>
               <button id="btnManageFx" class="btn small" title="Effekte hinzufügen / entfernen">⚙</button>
               <button id="btnStopAll" class="btn small danger" title="Alles stoppen">⛔</button>
             </div>
           </div>
           <div class="fx-grid" id="fxGrid"></div>
-          <p class="muted small host-only keys">Tasten <kbd>1</kbd>–<kbd>0</kbd> Effekte · <kbd>S</kbd> Skip · <kbd>P</kbd> Screenshot · <kbd>C</kbd> Clip</p>
+          <p class="muted small host-only keys"><kbd>1</kbd>–<kbd>0</kbd> Effekte · <kbd>S</kbd> Skip · <kbd>P</kbd> Bild · <kbd>C</kbd> Clip</p>
         </div>
 
         <div class="card ctl-only">
@@ -284,6 +289,19 @@
       <p class="muted small">In der Desktop-App wird automatisch die angemeldete GitHub-CLI benutzt. Sonst hier einen GitHub-Token (Fine-grained, Repo „omeparty“, Contents: Read &amp; write) eintragen – er bleibt nur auf diesem Gerät.</p>
       <input id="ghTokenInp" type="password" class="wide-inp" placeholder="github_pat_…" autocomplete="off">
     </details>
+</dialog>
+
+<dialog id="dlgOpp" class="dlg opp-dlg">
+  <div class="dlg-head">
+    <h3>🪞 Wo ist das Gegenüber?</h3>
+    <button class="btn small" data-close>✕</button>
+  </div>
+  <p class="muted small">Zieh mit der Maus einen Rahmen um das Video deines Gegenübers. Genau dieser Bereich wird für „Spiegel Gegenüber“ gespiegelt auf deine Kamera gelegt.</p>
+  <canvas id="oppCanvas" class="opp-canvas"></canvas>
+  <div class="row end">
+    <button class="btn" data-close>Abbrechen</button>
+    <button class="btn primary" id="btnOppSave">Speichern</button>
+  </div>
 </dialog>
 
 <dialog id="dlgLogin" class="dlg small-dlg">
@@ -438,8 +456,8 @@
   <div id="debugBody" class="debug-body" data-filter="all"></div>
 </aside>
 
-<script src="core.js?v=0.8.3"></script>
-<script src="effects.js?v=0.8.3"></script>
-<script src="app.js?v=0.8.3"></script>
+<script src="core.js?v=0.9.0"></script>
+<script src="effects.js?v=0.9.0"></script>
+<script src="app.js?v=0.9.0"></script>
 </body>
 </html>

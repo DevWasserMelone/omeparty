@@ -146,10 +146,122 @@ const WinPicker = {
 };
 
 /* ---------------------------------------------------------------------
+ * Ome-Bild für Zuschauer: HOST ruft jeden angemeldeten Zuschauer per
+ * PeerJS-Videoanruf an (nur Bild, auf 720p/24 fps begrenzt).
+ * ------------------------------------------------------------------- */
+const OmeView = {
+  stream: null,
+  src: null,
+
+  source() {
+    if (!Settings.s.viewerOmeView || !Shot.live()) return null;
+    if (this.src !== Shot.stream) {
+      this.drop();
+      const t = Shot.stream.getVideoTracks()[0].clone();
+      t.applyConstraints({ width: { max: 1280 }, height: { max: 720 }, frameRate: { max: 24 } }).catch(() => {});
+      t.contentHint = 'detail';
+      this.stream = new MediaStream([t]);
+      this.src = Shot.stream;
+    }
+    return this.stream;
+  },
+
+  drop() {
+    if (this.stream) for (const t of this.stream.getTracks()) t.stop();
+    this.stream = null;
+    this.src = null;
+  },
+
+  hang(v) {
+    if (v && v.call) { try { v.call.close(); } catch { /* egal */ } v.call = null; }
+  },
+
+  call(id, v) {
+    this.hang(v);
+    const s = this.source();
+    if (!s || !Host.peer || !Host.peer.open || v.sim || !v.authed) return;
+    try {
+      v.call = Host.peer.call(id, s, { metadata: { kind: 'omeview' } });
+      v.call.on('error', e => Log.warn(`Ome-Bild an ${v.name}: ${(e && e.message) || e}`));
+    } catch (e) { Log.warn(`Ome-Bild an ${v.name} fehlgeschlagen: ${e.message}`); }
+  },
+
+  /** nach Fenster-/Einstellungswechsel: alle neu anrufen oder auflegen */
+  sync() {
+    if (App.role !== 'host') return;
+    const s = this.source();
+    for (const [id, v] of Host.conns) {
+      if (s) this.call(id, v); else this.hang(v);
+    }
+    if (!s) this.drop();
+  },
+};
+
+/* ZUSCHAUER: Ome-Bild anzeigen */
+const OmeViewer = {
+  show(stream) {
+    const vid = $('#omeView');
+    vid.srcObject = stream || null;
+    if (stream) vid.play().catch(() => {});
+    showEl($('#omeViewEmpty'), !stream);
+  },
+};
+
+/* Bereich des Gegenübers im Ome-Fenster markieren (für „Spiegel Gegenüber“) */
+const OppPicker = {
+  rect: null,
+
+  open() {
+    if (!Shot.live() || !Shot.video || !Shot.video.videoWidth) { toast('Erst das Ome-Fenster verbinden (🎯 Ome-Fenster wählen)', 'warn', 5000); return; }
+    const v = Shot.video, cv = $('#oppCanvas');
+    cv.width = v.videoWidth; cv.height = v.videoHeight;
+    this.frame = document.createElement('canvas');
+    this.frame.width = cv.width; this.frame.height = cv.height;
+    this.frame.getContext('2d').drawImage(v, 0, 0);
+    this.rect = { ...(Settings.s.oppRect || { x: 0, y: 0, w: 0.5, h: 1 }) };
+    this.draw();
+    $('#dlgOpp').showModal();
+  },
+
+  draw() {
+    const cv = $('#oppCanvas'), c = cv.getContext('2d'), W = cv.width, H = cv.height, r = this.rect;
+    c.drawImage(this.frame, 0, 0);
+    c.fillStyle = 'rgba(0,0,0,.6)';
+    c.fillRect(0, 0, W, H);
+    c.drawImage(this.frame, r.x * W, r.y * H, r.w * W, r.h * H, r.x * W, r.y * H, r.w * W, r.h * H);
+    c.strokeStyle = '#00d1b2';
+    c.lineWidth = Math.max(3, W / 300);
+    c.strokeRect(r.x * W, r.y * H, r.w * W, r.h * H);
+  },
+
+  bind() {
+    const cv = $('#oppCanvas');
+    let start = null;
+    const pos = e => { const b = cv.getBoundingClientRect(); return { x: clamp((e.clientX - b.left) / b.width, 0, 1), y: clamp((e.clientY - b.top) / b.height, 0, 1) }; };
+    cv.addEventListener('pointerdown', e => { start = pos(e); cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', e => {
+      if (!start) return;
+      const p = pos(e);
+      this.rect = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+      this.draw();
+    });
+    cv.addEventListener('pointerup', () => { start = null; });
+    $('#btnOppSave').addEventListener('click', () => {
+      const r = this.rect;
+      if (!r || r.w < 0.05 || r.h < 0.05) { toast('Bitte einen größeren Bereich aufziehen', 'warn'); return; }
+      Ctl.run('setSettings', { patch: { oppRect: r } });
+      $('#dlgOpp').close();
+      toast('🪞 Spiegel-Bereich gespeichert', 'ok');
+    });
+    $('#btnOppArea').addEventListener('click', () => this.open());
+  },
+};
+
+/* ---------------------------------------------------------------------
  * Einstellungen (liegen beim HOST in localStorage)
  * ------------------------------------------------------------------- */
 const HOST_KEYS = ['voteMode', 'voteFixed', 'volume', 'omeTitle', 'escAuto', 'escCount', 'skipMode', 'nextLabel',
-  'viewerShots', 'viewerOmeChat', 'omeChatHint', 'clipBuffer', 'shotSave'];   // darf der Host ohne Admin ändern
+  'viewerShots', 'viewerOmeChat', 'omeChatHint', 'clipBuffer', 'shotSave', 'oppRect', 'viewerOmeView'];   // darf der Host ohne Admin ändern
 const numIn = (lo, hi, round = true) => v => {
   const n = Number(v);
   if (!Number.isFinite(n)) return undefined;
@@ -179,6 +291,14 @@ const SETTINGS_SCHEMA = {
   omeChatHint: v => String(v || '').trim().slice(0, 80),
   clipBuffer: v => !!v,
   shotSave: v => !!v,
+  viewerOmeView: v => !!v,
+  oppRect: v => {
+    if (!v || typeof v !== 'object') return undefined;
+    const n = k => clamp(Number(v[k]) || 0, 0, 1);
+    const r = { x: n('x'), y: n('y'), w: n('w'), h: n('h') };
+    if (r.w < 0.05 || r.h < 0.05 || r.x + r.w > 1.001 || r.y + r.h > 1.001) return undefined;
+    return r;
+  },
 };
 
 const Settings = {
@@ -188,7 +308,7 @@ const Settings = {
     chatOverlay: true, chatOverlayMs: 6000, chatMaxLen: 200, chatCooldownMs: 1500,
     webhookUrl: '', webhookName: 'OmeParty', shotFormat: 'jpeg', shotWithStats: true,
     omeTitle: 'OmeTV,Ome.tv,Ome TV', escAuto: true, escCount: 2, skipMode: 'click', nextLabel: 'Start,Weiter,Next',
-    viewerShots: true, viewerOmeChat: false, omeChatHint: '', clipBuffer: true, shotSave: true,
+    viewerShots: true, viewerOmeChat: false, omeChatHint: '', clipBuffer: true, shotSave: true, oppRect: null, viewerOmeView: true,
     disabled: [],
   },
   s: null,
@@ -220,7 +340,7 @@ const Settings = {
 
   apply() {
     Sfx.setVolume(this.s.volume);
-    if (App.role === 'host') Clip.sync();
+    if (App.role === 'host') { Clip.sync(); OmeView.sync(); }
   },
 };
 
@@ -568,6 +688,7 @@ const Shot = {
       Log.warn('Ome-Fenster-Aufnahme wurde beendet (Fenster geschlossen?)');
       this.stream = null;
       Clip.detach();
+      OmeView.sync();
       if (DESKTOP) { Target.cur = null; toast('Ome-Fenster ist weg – bitte „🎯 Ome-Fenster wählen“', 'warn', 6000); }
       Host.update();
     };
@@ -579,6 +700,7 @@ const Shot = {
     const st = tr.getSettings();
     Log.ok(`Ome-Fenster live verbunden: "${this.label}" (${st.width || '?'}×${st.height || '?'})`);
     Clip.sync();
+    OmeView.sync();
   },
 
   /** Desktop-App: gewähltes Fenster als Live-Stream öffnen */
@@ -687,7 +809,9 @@ const Shot = {
     while (this.queue.length) {
       const j = this.queue.shift();
       try {
-        await this.post(j.url, j.content, j.item.blob, j.item.name);
+        const did = await this.post(j.url, j.content, j.item.blob, j.item.name);
+        if (did) { j.item.discordId = did; j.item.discordUrl = j.url; }
+        if (j.item.deleted) this.unpost(j.item);           // inzwischen gelöscht → auch bei Discord weg
         Log.ok(`→ Discord: ${j.item.name}`);
       } catch (e) {
         Log.error('Discord-Upload fehlgeschlagen: ' + e.message);
@@ -705,7 +829,7 @@ const Shot = {
       const file = blob ? { name: filename, type: blob.type, data: new Uint8Array(await blob.arrayBuffer()) } : null;
       const r = await DESKTOP.postDiscord({ url, payload, file });
       if (!r.ok) throw new Error(r.error);
-      return;
+      return r.id || '';
     }
     const fd = new FormData();
     fd.append('payload_json', payload);
@@ -721,6 +845,16 @@ const Shot = {
       try { t = (await res.text()).slice(0, 160); } catch { /* egal */ }
       throw new Error(`Discord antwortet ${res.status}${t ? ': ' + t : ''}`);
     }
+    try { return String((await res.json()).id || ''); } catch { return ''; }
+  },
+
+  async unpost(item) {
+    if (!item.discordId || !item.discordUrl) return;
+    try {
+      if (DESKTOP && DESKTOP.deleteDiscord) await DESKTOP.deleteDiscord({ url: item.discordUrl, id: item.discordId });
+      else await fetch(item.discordUrl.replace(/\/$/, '') + '/messages/' + item.discordId, { method: 'DELETE' });
+      Log.info(`Discord-Nachricht zu „${item.name}“ gelöscht`);
+    } catch (e) { Log.warn('Discord löschen: ' + e.message); }
   },
 
   async test(by) {
@@ -841,6 +975,7 @@ const Media = {
   incoming: new Map(),
 
   async add(item) {
+    item.id = item.id || uid(8);
     item.url = URL.createObjectURL(item.blob);
     item.t = Date.now();
     this.items.unshift(item);
@@ -866,8 +1001,33 @@ const Media = {
         h('span', { class: 'mk', text: it.kind === 'clip' ? '🎬' : '📸' }));
       if (it.path) li.append(h('a', { href: '#', onclick: e => { e.preventDefault(); DESKTOP.showFile(it.path); } }));
       else li.append(h('a', { href: it.url, download: it.name }));
+      if (Admin.unlocked) li.append(h('button', { class: 'm-del', title: 'Löschen (überall)', text: '🗑', onclick: e => { e.preventDefault(); e.stopPropagation(); this.del(it); } }));
       return li;
     }));
+  },
+
+  /** Admin löscht: beim Host (Datei + Discord) und bei allen Zuschauern */
+  del(it) {
+    if (!confirm(`${it.kind === 'clip' ? 'Clip' : 'Screenshot'} löschen? (Datei kommt in den Papierkorb, Discord-Nachricht wird entfernt)`)) return;
+    if (App.role === 'host') Ctl.run('deleteMedia', { id: it.id });
+    else { Ctl.run('deleteMedia', { id: it.id }); this.removeLocal(it.id); }
+  },
+
+  async removeLocal(id) {
+    const i = this.items.findIndex(x => x.id === id);
+    if (i < 0) return false;
+    const [it] = this.items.splice(i, 1);
+    it.deleted = true;
+    URL.revokeObjectURL(it.url);
+    this.render();
+    if (it.path && DESKTOP && DESKTOP.deleteFile) {
+      const r = await DESKTOP.deleteFile(it.path);
+      if (!r.ok) Log.warn('Datei löschen: ' + r.error);
+    }
+    Shot.queue = Shot.queue.filter(j => j.item !== it);
+    Shot.unpost(it);
+    Log.info(`🗑 ${it.name} gelöscht`);
+    return true;
   },
 
   /* HOST → Zuschauer in 64-KB-Stücken */
@@ -875,7 +1035,7 @@ const Media = {
     if (!v || v.sim || !v.conn) return;
     const buf = await item.blob.arrayBuffer();
     const mid = uid(8), chunks = Math.ceil(buf.byteLength / MEDIA_CHUNK);
-    Host.sendTo(v, { type: 'mediaStart', mid, kind: item.kind, name: item.name, mime: item.blob.type, size: buf.byteLength, chunks });
+    Host.sendTo(v, { type: 'mediaStart', mid, hid: item.id, kind: item.kind, name: item.name, mime: item.blob.type, size: buf.byteLength, chunks });
     for (let i = 0; i < chunks; i++) {
       const conn = v.conn;
       if (!conn || !conn.open) return;
@@ -903,7 +1063,7 @@ const Media = {
       if (m.got !== m.chunks) { toast('Aufnahme kam unvollständig an', 'err'); return; }
       const kind = m.kind === 'clip' ? 'clip' : 'shot';
       const name = String(m.name || 'aufnahme').replace(/[^\w.\-]/g, '_').slice(0, 80);
-      this.add({ kind, blob: new Blob(m.parts, { type: String(m.mime || '') }), name, by: 'dir' });
+      this.add({ id: /^[\w-]{4,16}$/.test(String(m.hid || '')) ? String(m.hid) : undefined, kind, blob: new Blob(m.parts, { type: String(m.mime || '') }), name, by: 'dir' });
       this.lastInfo = `✓ ${shortTime()} ${kind === 'clip' ? 'Clip' : 'Screenshot'} erhalten (${(m.size / 1048576).toFixed(1)} MB)`;
       UI.renderShot();
       if (kind === 'clip') toast('🎬 Dein Clip ist da', 'ok');
@@ -1425,7 +1585,7 @@ const AccAdmin = {
 /* ---------------------------------------------------------------------
  * Admin (Passwort-Login – lokal beim Host oder per Challenge beim Viewer)
  * ------------------------------------------------------------------- */
-const ADMIN_ONLY = new Set(['clearChat', 'clearOmeChat', 'resetStats', 'addSim', 'simAction', 'testWebhook']);
+const ADMIN_ONLY = new Set(['clearChat', 'clearOmeChat', 'deleteMedia', 'resetStats', 'addSim', 'simAction', 'testWebhook']);
 
 const Admin = {
   unlocked: false,
@@ -1465,6 +1625,7 @@ const Admin = {
     b.classList.toggle('unlocked', on);
     if (on) { Log.ok('👑 Admin-Modus aktiv'); toast('Admin-Modus aktiv', 'ok'); }
     else Log.info('Admin-Modus beendet');
+    Media.render();
     if (App.role === 'host') Host.update();
     else { UI.refreshCtl(); UI.renderShot(); OmeChat.renderInput(); }
   },
@@ -1621,6 +1782,7 @@ const Host = {
     this.conns.delete(id);
     this.votes.delete(id);
     Uploads.dropActor(id);
+    OmeView.hang(v);
     Log.warn(`Zuschauer weg: ${v.name} – ${reason}`);
     if (v.conn) { try { v.conn.close(); } catch { /* egal */ } }
     if (!v.authed) return;
@@ -1736,6 +1898,7 @@ const Host = {
       chat: ChatHost.history.slice(-CONFIG.chatHistory), omeChat: OmeChat.items.slice(-50),
     });
     if (v.isAdmin) this.sendTo(v, { type: 'adminOk' });
+    OmeView.call(from, v);
     if (!v.greeted) { v.greeted = true; ChatHost.system(`👋 ${v.name} ist beigetreten`); }
     this.update();
     this.checkSkip('Teilnehmer-Änderung');
@@ -1752,6 +1915,10 @@ const Host = {
         const id = String(p.id || '');
         if (!FxLib.isEnabled(id)) return deny('Effekt ist ausgeschaltet oder existiert nicht');
         if (!Engine.trigger(id, actor.name)) return deny('Effekt konnte nicht gestartet werden');
+        if (id === 'oppmirror' && Engine.toggles.has(id)) {
+          if (!Shot.live()) actor.reply('🪞 Spiegel braucht das live verbundene Ome-Fenster', 'warn');
+          else if (!Settings.s.oppRect && actor.isHost) OppPicker.open();
+        }
         break;
       }
       case 'stopAll':
@@ -1790,6 +1957,13 @@ const Host = {
       case 'clearOmeChat':
         OmeChat.clear(actor.name);
         break;
+      case 'deleteMedia': {
+        const id = String(p.id || '');
+        Media.removeLocal(id);
+        this.broadcast({ type: 'mediaDel', id });
+        actor.reply('🗑 Aufnahme gelöscht', 'ok');
+        return true;
+      }
       case 'testWebhook':
         Shot.test(actor.name)
           .then(() => actor.reply('Test-Nachricht an Discord gesendet ✓', 'ok'))
@@ -2065,6 +2239,13 @@ const Viewer = {
       this.setConn('connecting', 'Verbinde mit Server …');
       const peer = new Peer({ debug: 1 });
       this.peer = peer;
+      peer.on('call', call => {
+        if (call.peer !== CONFIG.peerPrefix + this.code) { try { call.close(); } catch { /* egal */ } return; }
+        call.answer();
+        call.on('stream', s => { Log.ok('📺 Ome-Bild vom Host empfangen'); OmeViewer.show(s); });
+        call.on('close', () => OmeViewer.show(null));
+        call.on('error', e => Log.warn('Ome-Bild: ' + ((e && e.message) || e)));
+      });
       peer.on('open', id => {
         ChatView.myId = id;
         setPill('pillPeer', 'Online', 'ok');
@@ -2274,6 +2455,9 @@ const Viewer = {
       case 'omeChatUpd':
         if (msg.it) OmeChat.upsert(msg.it);
         break;
+      case 'mediaDel':
+        Media.removeLocal(String(msg.id || ''));
+        break;
       case 'omeChatAll':
         OmeChat.setAll(msg.items);
         break;
@@ -2405,6 +2589,7 @@ const UI = {
       $('#chkViewerShots').checked = !!m.settings.viewerShots;
       $('#chkClipBuffer').checked = !!m.settings.clipBuffer;
       $('#chkOmeChatOpen').checked = !!m.settings.viewerOmeChat;
+      $('#chkOmeView').checked = !!m.settings.viewerOmeView;
     }
   },
 
@@ -2477,6 +2662,7 @@ const UI = {
     $('#chkViewerShots').addEventListener('change', e => Ctl.run('setSettings', { patch: { viewerShots: e.target.checked } }));
     $('#chkClipBuffer').addEventListener('change', e => Ctl.run('setSettings', { patch: { clipBuffer: e.target.checked } }));
     $('#chkOmeChatOpen').addEventListener('change', e => Ctl.run('setSettings', { patch: { viewerOmeChat: e.target.checked } }));
+    $('#chkOmeView').addEventListener('change', e => Ctl.run('setSettings', { patch: { viewerOmeView: e.target.checked } }));
     $('#omeChatForm').addEventListener('submit', e => {
       e.preventDefault();
       const inp = $('#omeChatInput');
@@ -2598,6 +2784,7 @@ const AdminUI = {
     });
     $('#btnAdminLogout').addEventListener('click', () => Admin.logout());
     AccAdmin.bind();
+    OppPicker.bind();
   },
 
   fill() {
