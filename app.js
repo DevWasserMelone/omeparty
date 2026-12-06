@@ -3034,12 +3034,13 @@ const App = {
   afterLogin() {
     const q = new URLSearchParams(location.search);
     if (q.get('role') === 'viewer' && q.get('code')) Viewer.start(q.get('code'));
-    else if (q.get('role') === 'host') Host.start();
+    else if (q.get('role') === 'host' && DESKTOP) Host.start();
     else showEl($('#screenRole'), true);
   },
 
   /** Raum erstellen: erst das Ome-Fenster festlegen (automatisch oder per Auswahl) */
   async createRoom() {
+    if (!DESKTOP) { toast('Hosten geht nur in der OmeParty-App – im Browser kannst du nur zuschauen', 'warn', 5000); return; }
     const btn = $('#btnBecomeHost');
     btn.disabled = true;
     try {

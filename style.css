@@ -516,3 +516,6 @@ body.in-room .area-ctl > .card:last-child { flex: 1 1 0; min-height: 58px; overf
   background: var(--bg2, #111); color: inherit; border: 1px solid var(--line, #333); box-sizing: border-box; }
 #dlgGuide:not(.host-mode) .host-flow { display: none; }
 #dlgGuide.editing #guideFoot { display: none; }
+
+/* Browser = nur Zuschauer: einzelne Karte mittig */
+body:not(.desktop) .role-grid { max-width: 440px; }
