@@ -14,9 +14,9 @@ const Desktop = {
   /** Bei erfolgreicher Abstimmung: zu Ome wechseln und skippen (Start-Knopf klicken oder ESC) */
   async skip() {
     if (Settings.s.skipMode === 'esc' || !DESKTOP.clickNext) return this.esc();
-    const needle = Settings.s.omeTitle;
+    const needle = Target.cur ? Target.cur.name : Settings.s.omeTitle;
     try {
-      const r = await DESKTOP.clickNext({ needle, labels: Settings.s.nextLabel });
+      const r = await DESKTOP.clickNext({ ...Target.args(), labels: Settings.s.nextLabel });
       if (!r.ok) throw new Error(r.error);
       const [kind, title] = r.result.split('|');
       if (kind === 'CLICK' || kind === 'CLICKACT') {
@@ -43,7 +43,7 @@ const Desktop = {
   async esc() {
     const needle = Settings.s.omeTitle, count = Settings.s.escCount;
     try {
-      const r = await DESKTOP.sendEsc({ needle, count, gap: 150 });
+      const r = await DESKTOP.sendEsc({ ...Target.args(), count, gap: 150 });
       if (!r.ok) throw new Error(r.error);
       const sep = r.result.indexOf('|');
       const kind = r.result.slice(0, sep), title = r.result.slice(sep + 1);
@@ -70,12 +70,86 @@ const Desktop = {
     if (!r.ok) throw new Error(r.error);
     return r;
   },
+
+  /** Prüft am gewählten Fenster: Skip-Knopf und Chatfeld auffindbar? (klickt/tippt nichts) */
+  async test() {
+    const a = Target.args();
+    const [k, c] = await Promise.all([
+      DESKTOP.clickNext({ ...a, labels: Settings.s.nextLabel, dry: true }),
+      DESKTOP.typeOme({ ...a, text: '', hint: Settings.s.omeChatHint, dry: true }),
+    ]);
+    const kind = r => (r && r.ok ? r.result.split('|')[0] : 'ERR');
+    const title = ((k.ok && k.result.split('|')[1]) || (Target.cur && Target.cur.name) || '').slice(0, 60);
+    return {
+      win: kind(k) !== 'NOWIN',
+      title,
+      skip: kind(k) === 'FOUND',
+      chat: kind(c) === 'FOUND',
+    };
+  },
+};
+
+/* ---------------------------------------------------------------------
+ * Gewähltes Ome-Fenster (HOST, Desktop-App): Skip, Screenshots, Clips und
+ * Ome-Chat laufen über dieses Fenster – auch wenn sich sein Titel ändert.
+ * ------------------------------------------------------------------- */
+const Target = {
+  cur: null,       // { id, hwnd, name }
+
+  set(src) {
+    this.cur = src ? { id: src.id, hwnd: src.hwnd || 0, name: src.name } : null;
+    if (src) Log.ok(`🎯 Ome-Fenster: „${src.name}“`);
+    Shot.connect();
+    Host.update();
+  },
+
+  args() { return { needle: Settings.s.omeTitle, hwnd: this.cur ? this.cur.hwnd : 0 }; },
+};
+
+/* Auswahl-Dialog mit Vorschaubildern aller Fenster */
+const WinPicker = {
+  resolve: null,
+
+  open({ required } = {}) {
+    if (!DESKTOP) return Promise.resolve(null);
+    $('#winHint').textContent = required
+      ? 'Ome-Fenster nicht automatisch gefunden – bitte das Browser-Fenster anklicken, in dem Ome läuft (Ome-Tab vorher öffnen).'
+      : 'Klick auf das Browser-Fenster, in dem Ome läuft. Darüber laufen Skip, Screenshots, Clips und der Ome-Chat.';
+    const dlg = $('#dlgWin');
+    if (!dlg.open) dlg.showModal();
+    this.load();
+    return new Promise(res => { this.resolve = res; });
+  },
+
+  async load() {
+    const grid = $('#winGrid');
+    grid.replaceChildren(h('div', { class: 'muted small', text: 'Lade Fenster …' }));
+    const r = await DESKTOP.listWindows(Settings.s.omeTitle);
+    grid.replaceChildren();
+    if (!r.ok) { grid.append(h('div', { class: 'muted small', text: 'Fehler: ' + r.error })); return; }
+    const list = r.list.slice().sort((a, b) => (b.match - a.match));
+    if (!list.length) grid.append(h('div', { class: 'muted small', text: 'Keine Fenster gefunden.' }));
+    for (const w of list) {
+      grid.append(h('button', { class: 'win-item' + (w.match ? ' match' : ''), type: 'button', title: w.name, onclick: () => this.done(w) },
+        w.thumb ? h('img', { src: w.thumb, alt: '' }) : h('div', { class: 'muted small', text: '(kein Bild)' }),
+        h('span', { text: (w.match ? '✓ ' : '') + w.name })));
+    }
+  },
+
+  done(w) {
+    const dlg = $('#dlgWin');
+    if (dlg.open) dlg.close();
+    const r = this.resolve;
+    this.resolve = null;
+    if (r) r(w || null);
+  },
 };
 
 /* ---------------------------------------------------------------------
  * Einstellungen (liegen beim HOST in localStorage)
  * ------------------------------------------------------------------- */
-const HOST_KEYS = ['voteMode', 'voteFixed', 'volume', 'omeTitle', 'escAuto', 'escCount', 'skipMode', 'nextLabel'];   // darf der Host ohne Admin ändern
+const HOST_KEYS = ['voteMode', 'voteFixed', 'volume', 'omeTitle', 'escAuto', 'escCount', 'skipMode', 'nextLabel',
+  'viewerShots', 'viewerOmeChat', 'omeChatHint', 'clipBuffer', 'shotSave'];   // darf der Host ohne Admin ändern
 const numIn = (lo, hi, round = true) => v => {
   const n = Number(v);
   if (!Number.isFinite(n)) return undefined;
@@ -100,6 +174,11 @@ const SETTINGS_SCHEMA = {
   escCount: numIn(1, 5),
   skipMode: v => (['click', 'esc'].includes(v) ? v : undefined),
   nextLabel: v => String(v || '').trim().slice(0, 80) || undefined,
+  viewerShots: v => !!v,
+  viewerOmeChat: v => !!v,
+  omeChatHint: v => String(v || '').trim().slice(0, 80),
+  clipBuffer: v => !!v,
+  shotSave: v => !!v,
 };
 
 const Settings = {
@@ -107,8 +186,9 @@ const Settings = {
     voteMode: 'majority', voteFixed: 2, volume: 0.8,
     skipSound: true, escSim: false,
     chatOverlay: true, chatOverlayMs: 6000, chatMaxLen: 200, chatCooldownMs: 1500,
-    webhookUrl: '', webhookName: 'OmeParty', shotFormat: 'png', shotWithStats: true,
+    webhookUrl: '', webhookName: 'OmeParty', shotFormat: 'jpeg', shotWithStats: true,
     omeTitle: 'OmeTV,Ome.tv,Ome TV', escAuto: true, escCount: 2, skipMode: 'click', nextLabel: 'Start,Weiter,Next',
+    viewerShots: true, viewerOmeChat: false, omeChatHint: '', clipBuffer: true, shotSave: true,
     disabled: [],
   },
   s: null,
@@ -138,7 +218,10 @@ const Settings = {
     return { changed, denied, invalid };
   },
 
-  apply() { Sfx.setVolume(this.s.volume); },
+  apply() {
+    Sfx.setVolume(this.s.volume);
+    if (App.role === 'host') Clip.sync();
+  },
 };
 
 /* ---------------------------------------------------------------------
@@ -453,99 +536,167 @@ const Shot = {
   stream: null,
   video: null,
   label: '',
-  last: 0,
   busy: false,
   lastInfo: '',
+  queue: [],
+  sending: false,
 
   validUrl(u) {
     return /^https:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w-]+\/?$/.test(u);
   },
 
-  ready() {
-    if (DESKTOP) return true;                     // App findet das Ome-Fenster selbst
+  live() {
     const t = this.stream && this.stream.getVideoTracks()[0];
     return !!(t && t.readyState === 'live');
   },
 
+  ready() { return this.live() || !!(DESKTOP && Target.cur); },
+
   sourceLabel() {
-    if (DESKTOP) return `automatisch: Fenster mit „${Settings.s.omeTitle}“`;
+    if (Target.cur) return Target.cur.name;
     return this.label;
   },
 
+  /** Live-Bild eines Fensters übernehmen (Screenshots = sofort, Clips = Puffer) */
+  attach(s, label) {
+    this.stop(true);
+    this.stream = s;
+    const tr = s.getVideoTracks()[0];
+    this.label = label || tr.label || 'Fenster';
+    tr.onended = () => {
+      if (this.stream !== s) return;
+      Log.warn('Ome-Fenster-Aufnahme wurde beendet (Fenster geschlossen?)');
+      this.stream = null;
+      Clip.detach();
+      if (DESKTOP) { Target.cur = null; toast('Ome-Fenster ist weg – bitte „🎯 Ome-Fenster wählen“', 'warn', 6000); }
+      Host.update();
+    };
+    this.video = document.createElement('video');
+    this.video.muted = true;
+    this.video.playsInline = true;
+    this.video.srcObject = s;
+    this.video.play().catch(() => {});
+    const st = tr.getSettings();
+    Log.ok(`Ome-Fenster live verbunden: "${this.label}" (${st.width || '?'}×${st.height || '?'})`);
+    Clip.sync();
+  },
+
+  /** Desktop-App: gewähltes Fenster als Live-Stream öffnen */
+  async connect() {
+    if (!DESKTOP) return;
+    if (!Target.cur) { this.stop(true); Clip.detach(); return; }
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: Target.cur.id, maxWidth: 1920, maxHeight: 1080, maxFrameRate: 30 } },
+      });
+      this.attach(s, Target.cur.name);
+    } catch (e) {
+      Log.warn('Live-Aufnahme des Ome-Fensters geht nicht (' + e.message + ') – Screenshots laufen langsamer über Windows, Clips gehen nicht');
+    }
+    Host.update();
+  },
+
+  /** Fenster wählen. Browser: Bildschirmfreigabe · App: eigener Auswahldialog. → true/false */
   async pick() {
+    if (DESKTOP) {
+      const w = await WinPicker.open();
+      if (w) Target.set(w);
+      return !!w;
+    }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-      Log.error('getDisplayMedia() nicht verfügbar – aktuellen Chrome/Edge/Firefox über localhost/HTTPS nutzen');
+      Log.error('getDisplayMedia() nicht verfügbar – aktuellen Chrome/Edge/Firefox nutzen');
       toast('Fensteraufnahme wird nicht unterstützt', 'err');
-      return;
+      return false;
     }
     try {
       const s = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: 5 }, audio: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include',
+        video: { frameRate: 30 }, audio: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include',
       });
-      this.stop(true);
-      this.stream = s;
-      const tr = s.getVideoTracks()[0];
-      this.label = tr.label || 'Fenster';
-      tr.onended = () => {
-        if (this.stream !== s) return;
-        Log.warn('Screenshot-Quelle wurde beendet (Freigabe gestoppt)');
-        this.stream = null;
-        this.label = '';
-        Host.update();
-      };
-      this.video = document.createElement('video');
-      this.video.muted = true;
-      this.video.playsInline = true;
-      this.video.srcObject = s;
-      await this.video.play().catch(() => {});
-      const st = tr.getSettings();
-      Log.ok(`Screenshot-Quelle: "${this.label}" (${st.width}×${st.height})`);
+      this.attach(s);
       toast('Ome-Fenster verbunden', 'ok');
+      if (App.role === 'host') Host.update();
+      return true;
     } catch (e) {
       Log.warn(`Fensterauswahl abgebrochen: ${e.name} – ${e.message}`);
+      return false;
     }
-    Host.update();
   },
 
   stop(silent) {
     if (this.stream) for (const t of this.stream.getTracks()) t.stop();
     this.stream = null;
     this.label = '';
-    if (!silent) Log.info('Screenshot-Quelle getrennt');
+    if (!silent) Log.info('Ome-Fenster getrennt');
   },
 
   async grab() {
-    if (DESKTOP) {
-      const fmt = Settings.s.shotFormat === 'jpeg' ? 'jpeg' : 'png';
-      const r = await DESKTOP.captureWindow({ needle: Settings.s.omeTitle, format: fmt });
+    const fmt = Settings.s.shotFormat === 'png' ? 'png' : 'jpeg';
+    const ext = fmt === 'jpeg' ? 'jpg' : 'png';
+    const v = this.video;
+    if (this.live() && v && !v.videoWidth) {         // gerade verbunden → aufs erste Bild warten
+      await new Promise(res => { const tm = setTimeout(res, 2000); v.addEventListener('loadeddata', () => { clearTimeout(tm); res(); }, { once: true }); });
+    }
+    if (this.live() && v && v.videoWidth) {          // sofort aus dem Live-Bild
+      const c = document.createElement('canvas');
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d').drawImage(v, 0, 0);
+      const blob = await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Bild konnte nicht erzeugt werden'))), 'image/' + fmt, 0.9));
+      return { blob, w: c.width, h: c.height, ext };
+    }
+    if (DESKTOP) {                                   // Ersatz: Windows-Fensterbild (langsamer)
+      const r = await DESKTOP.captureWindow({ needle: Settings.s.omeTitle, id: Target.cur && Target.cur.id, format: fmt });
       if (!r.ok) throw new Error(r.error);
-      Log.info(`Fenster aufgenommen: „${r.title}“`);
-      return { blob: new Blob([r.data], { type: `image/${fmt}` }), w: r.w, h: r.h, ext: fmt === 'jpeg' ? 'jpg' : 'png' };
+      return { blob: new Blob([r.data], { type: 'image/' + fmt }), w: r.w, h: r.h, ext };
     }
-    const tr = this.stream.getVideoTracks()[0];
-    let src = null, w = 0, hh = 0;
-    if (window.ImageCapture) {
+    throw new Error('Kein Ome-Fenster verbunden');
+  },
+
+  /** Screenshot → Galerie, Speichern, Discord. Gibt das Ergebnis zurück. */
+  async take(by) {
+    if (!this.ready()) throw new Error('Noch kein Ome-Fenster gewählt');
+    const t0 = performance.now(), now = new Date();   // Bild wird im selben Moment eingefroren
+    const { blob, w, h: hh, ext } = await this.grab();
+    const item = { kind: 'shot', blob, name: `omeparty-${stamp(now)}.${ext}`, by, w, h: hh };
+    this.lastInfo = `✓ ${shortTime()} Screenshot (${w}×${hh}, ${(blob.size / 1024).toFixed(0)} KB, ${Math.round(performance.now() - t0)} ms)`;
+    Log.ok(`📸 Screenshot von ${by}: ${w}×${hh}, ${(blob.size / 1024).toFixed(0)} KB`);
+    Media.add(item);
+    this.toDiscord(item, `📸 Screenshot von **${by}** · ${now.toLocaleString('de-DE')}`);
+    return item;
+  },
+
+  /** Discord-Upload läuft im Hintergrund nacheinander (Aufnehmen bleibt sofort) */
+  toDiscord(item, content) {
+    const url = Settings.s.webhookUrl;
+    if (!url) return;
+    if (item.blob.size > 9.5 * 1048576) {
+      Log.warn(`„${item.name}“ ist ${(item.blob.size / 1048576).toFixed(1)} MB – zu groß für Discord, nur gespeichert`);
+      return;
+    }
+    if (Settings.s.shotWithStats) {
+      const s = Stats.snap();
+      content += `\n⏱ Gegenüber #${s.skips + 1} · seit ${fmtDur(s.partnerMs)}`;
+    }
+    this.queue.push({ url, content, item });
+    this.pump();
+  },
+
+  async pump() {
+    if (this.sending) return;
+    this.sending = true;
+    while (this.queue.length) {
+      const j = this.queue.shift();
       try {
-        src = await new ImageCapture(tr).grabFrame();
-        w = src.width; hh = src.height;
+        await this.post(j.url, j.content, j.item.blob, j.item.name);
+        Log.ok(`→ Discord: ${j.item.name}`);
       } catch (e) {
-        Log.warn('ImageCapture.grabFrame() fehlgeschlagen → nutze Video-Frame: ' + e.message);
-        src = null;
+        Log.error('Discord-Upload fehlgeschlagen: ' + e.message);
+        this.lastInfo = `✗ Discord: ${e.message}`;
+        Host.update();
       }
+      await sleep(600);                             // Discord-Limit schonen
     }
-    if (!src) {
-      const v = this.video;
-      if (!v.videoWidth) await sleep(400);
-      src = v; w = v.videoWidth; hh = v.videoHeight;
-    }
-    if (!w || !hh) throw new Error('Kein Bild von der Quelle (Fenster minimiert?)');
-    const c = document.createElement('canvas');
-    c.width = w; c.height = hh;
-    c.getContext('2d').drawImage(src, 0, 0, w, hh);
-    if (src.close) src.close();
-    const mime = Settings.s.shotFormat === 'jpeg' ? 'image/jpeg' : 'image/png';
-    const blob = await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Bild konnte nicht erzeugt werden'))), mime, 0.9));
-    return { blob, w, h: hh, ext: mime === 'image/jpeg' ? 'jpg' : 'png' };
+    this.sending = false;
   },
 
   async post(url, content, blob, filename) {
@@ -572,38 +723,6 @@ const Shot = {
     }
   },
 
-  async take(by) {
-    if (this.busy) throw new Error('Screenshot läuft bereits');
-    if (!this.ready()) throw new Error('Host hat noch kein Ome-Fenster gewählt (oder nutzt die Desktop-App nicht)');
-    const url = Settings.s.webhookUrl;
-    if (!url) throw new Error('Kein Discord-Webhook eingetragen (Admin-Menü → Discord)');
-    const wait = 3000 - (Date.now() - this.last);
-    if (wait > 0) throw new Error(`Bitte ${Math.ceil(wait / 1000)} s warten`);
-    this.busy = true;
-    this.last = Date.now();
-    Host.update();
-    try {
-      const { blob, w, h: hh, ext } = await this.grab();
-      if (blob.size > 24 * 1048576) throw new Error(`Bild zu groß (${(blob.size / 1048576).toFixed(1)} MB) – im Admin-Menü JPG wählen`);
-      const now = new Date();
-      let content = `📸 Screenshot von **${by}** · ${now.toLocaleString('de-DE')}`;
-      if (Settings.s.shotWithStats) {
-        const s = Stats.snap();
-        content += `\n⏱ Gegenüber #${s.skips + 1} · seit ${fmtDur(s.partnerMs)}`;
-      }
-      const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      await this.post(url, content, blob, `omeparty-${stamp}.${ext}`);
-      this.lastInfo = `✓ ${shortTime()} gesendet (${w}×${hh}, ${(blob.size / 1024).toFixed(0)} KB)`;
-      Log.ok(`📸 Screenshot an Discord gesendet (${w}×${hh}, ${(blob.size / 1024).toFixed(0)} KB) – von ${by}`);
-    } catch (e) {
-      this.lastInfo = `✗ ${shortTime()} ${e.message}`;
-      throw e;
-    } finally {
-      this.busy = false;
-      Host.update();
-    }
-  },
-
   async test(by) {
     const url = Settings.s.webhookUrl;
     if (!url) throw new Error('Kein Webhook eingetragen');
@@ -612,10 +731,573 @@ const Shot = {
   },
 };
 
+const stamp = (d = new Date()) => {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}-${String(d.getMilliseconds()).padStart(3, '0')}`;
+};
+
+/* ---------------------------------------------------------------------
+ * Clip-Puffer: zwei versetzt laufende Aufnahmen → „Clip“ liefert immer
+ * die letzten ~15–30 Sekunden des Ome-Fensters (ohne Ton).
+ * ------------------------------------------------------------------- */
+const Clip = {
+  SEG: 15000,
+  recs: [],
+  mime: '',
+  stream: null,
+  timer: null,
+
+  supported() { return typeof MediaRecorder !== 'undefined'; },
+
+  pickMime() {
+    for (const m of ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']) {
+      try { if (MediaRecorder.isTypeSupported(m)) return m; } catch { /* weiter */ }
+    }
+    return '';
+  },
+
+  /** Puffer passend zu Einstellung + Live-Bild starten/stoppen */
+  sync() {
+    const want = Settings.s && Settings.s.clipBuffer && Shot.live() && this.supported();
+    if (want && this.stream !== Shot.stream) this.attach(Shot.stream);
+    else if (!want && this.stream) this.detach();
+  },
+
+  attach(stream) {
+    this.detach();
+    this.stream = stream;
+    this.mime = this.pickMime();
+    this.recs = [this.newRec(), null];
+    const s = stream;
+    this._stagger = setTimeout(() => { if (this.stream === s) this.recs[1] = this.newRec(); }, this.SEG);
+    this.timer = setInterval(() => this.rotate(), 1000);
+    Log.info(`🎬 Clip-Puffer läuft (${this.mime || 'Standardformat'})`);
+  },
+
+  newRec() {
+    let mr;
+    try {
+      mr = new MediaRecorder(this.stream, { mimeType: this.mime || undefined, videoBitsPerSecond: 1800000 });
+    } catch (e) {
+      Log.error('Clip-Aufnahme geht nicht: ' + e.message);
+      return null;
+    }
+    const r = { mr, chunks: [], start: Date.now() };
+    mr.ondataavailable = e => { if (e.data && e.data.size) r.chunks.push(e.data); };
+    mr.start(1000);
+    return r;
+  },
+
+  rotate() {
+    for (let i = 0; i < this.recs.length; i++) {
+      const r = this.recs[i];
+      if (r && Date.now() - r.start >= 2 * this.SEG) {
+        try { r.mr.stop(); } catch { /* egal */ }
+        this.recs[i] = this.newRec();
+      }
+    }
+  },
+
+  detach() {
+    clearInterval(this.timer);
+    clearTimeout(this._stagger);
+    for (const r of this.recs) if (r) { try { r.mr.stop(); } catch { /* egal */ } }
+    this.recs = [];
+    this.stream = null;
+  },
+
+  ready() { return this.recs.some(r => r && r.mr.state === 'recording'); },
+
+  async take(by) {
+    const list = this.recs.filter(r => r && r.mr.state === 'recording');
+    if (!list.length) throw new Error(Shot.live() ? 'Clip-Puffer ist aus (Aufnahme-Karte → „Clip-Puffer“)' : 'Clips gehen nur mit live verbundenem Ome-Fenster');
+    const r = list.reduce((a, b) => (a.start < b.start ? a : b));   // längste Aufnahme
+    const idx = this.recs.indexOf(r);
+    const dur = Date.now() - r.start;
+    if (dur < 3000) throw new Error('Clip-Puffer startet gerade – gleich nochmal');
+    const type = r.mr.mimeType || this.mime || 'video/webm';
+    const blob = await new Promise(res => {
+      r.mr.onstop = () => res(new Blob(r.chunks, { type }));
+      r.mr.stop();
+    });
+    this.recs[idx] = this.newRec();
+    const now = new Date();
+    const item = { kind: 'clip', blob, name: `omeparty-clip-${stamp(now)}.${/mp4/.test(type) ? 'mp4' : 'webm'}`, by, dur };
+    Shot.lastInfo = `✓ ${shortTime()} Clip (${Math.round(dur / 1000)} s, ${(blob.size / 1048576).toFixed(1)} MB)`;
+    Log.ok(`🎬 Clip von ${by}: ${Math.round(dur / 1000)} s, ${(blob.size / 1048576).toFixed(1)} MB`);
+    Media.add(item);
+    Shot.toDiscord(item, `🎬 Clip von **${by}** (${Math.round(dur / 1000)} s) · ${now.toLocaleString('de-DE')}`);
+    return item;
+  },
+};
+
+/* ---------------------------------------------------------------------
+ * Aufnahmen-Galerie (alle Rollen) + Versand an Zuschauer
+ * ------------------------------------------------------------------- */
+const MEDIA_CHUNK = 64 * 1024;
+const Media = {
+  items: [],
+  lastInfo: '',
+  incoming: new Map(),
+
+  async add(item) {
+    item.url = URL.createObjectURL(item.blob);
+    item.t = Date.now();
+    this.items.unshift(item);
+    while (this.items.length > 12) { const old = this.items.pop(); URL.revokeObjectURL(old.url); }
+    const save = DESKTOP && (App.role !== 'host' || Settings.s.shotSave);
+    if (save) {
+      try {
+        const r = await DESKTOP.saveFile({ kind: item.kind, name: item.name, data: new Uint8Array(await item.blob.arrayBuffer()) });
+        if (r.ok) item.path = r.path; else Log.warn('Speichern fehlgeschlagen: ' + r.error);
+      } catch (e) { Log.warn('Speichern fehlgeschlagen: ' + e.message); }
+    }
+    this.render();
+  },
+
+  render() {
+    const ul = $('#mediaList');
+    ul.replaceChildren(...this.items.slice(0, 8).map(it => {
+      const media = it.kind === 'clip'
+        ? h('video', { src: it.url, muted: true, preload: 'metadata' })
+        : h('img', { src: it.url, alt: '' });
+      const li = h('li', { title: `${it.kind === 'clip' ? 'Clip' : 'Screenshot'} von ${it.by || '?'} – ${shortTime(new Date(it.t))}${it.path ? '\n' + it.path : ''}` },
+        media,
+        h('span', { class: 'mk', text: it.kind === 'clip' ? '🎬' : '📸' }));
+      if (it.path) li.append(h('a', { href: '#', onclick: e => { e.preventDefault(); DESKTOP.showFile(it.path); } }));
+      else li.append(h('a', { href: it.url, download: it.name }));
+      return li;
+    }));
+  },
+
+  /* HOST → Zuschauer in 64-KB-Stücken */
+  async sendTo(v, item) {
+    if (!v || v.sim || !v.conn) return;
+    const buf = await item.blob.arrayBuffer();
+    const mid = uid(8), chunks = Math.ceil(buf.byteLength / MEDIA_CHUNK);
+    Host.sendTo(v, { type: 'mediaStart', mid, kind: item.kind, name: item.name, mime: item.blob.type, size: buf.byteLength, chunks });
+    for (let i = 0; i < chunks; i++) {
+      const conn = v.conn;
+      if (!conn || !conn.open) return;
+      while ((conn.dataChannel && conn.dataChannel.bufferedAmount > 1048576) || (conn.bufferSize || 0) > 16) await sleep(20);
+      conn.send({ type: 'mediaChunk', mid, i, data: buf.slice(i * MEDIA_CHUNK, (i + 1) * MEDIA_CHUNK) });
+    }
+    Host.sendTo(v, { type: 'mediaEnd', mid });
+  },
+
+  /* ZUSCHAUER empfängt */
+  receive(msg) {
+    if (msg.type === 'mediaStart') {
+      const size = Number(msg.size), chunks = Number(msg.chunks);
+      if (!(size > 0) || size > 40 * 1048576 || chunks !== Math.ceil(size / MEDIA_CHUNK)) return;
+      this.incoming.set(msg.mid, { ...msg, parts: new Array(chunks), got: 0 });
+      return;
+    }
+    const m = this.incoming.get(msg.mid);
+    if (!m) return;
+    if (msg.type === 'mediaChunk') {
+      const i = Number(msg.i);
+      if (Number.isInteger(i) && i >= 0 && i < m.chunks && !m.parts[i] && msg.data) { m.parts[i] = msg.data; m.got++; }
+    } else if (msg.type === 'mediaEnd') {
+      this.incoming.delete(msg.mid);
+      if (m.got !== m.chunks) { toast('Aufnahme kam unvollständig an', 'err'); return; }
+      const kind = m.kind === 'clip' ? 'clip' : 'shot';
+      const name = String(m.name || 'aufnahme').replace(/[^\w.\-]/g, '_').slice(0, 80);
+      this.add({ kind, blob: new Blob(m.parts, { type: String(m.mime || '') }), name, by: 'dir' });
+      this.lastInfo = `✓ ${shortTime()} ${kind === 'clip' ? 'Clip' : 'Screenshot'} erhalten (${(m.size / 1048576).toFixed(1)} MB)`;
+      UI.renderShot();
+      if (kind === 'clip') toast('🎬 Dein Clip ist da', 'ok');
+    }
+  },
+};
+
+/* ---------------------------------------------------------------------
+ * Ome-Chat: Nachrichten, die (über die Desktop-App des Hosts) in den
+ * Chat von Ome getippt werden. Getrennt vom internen Chat.
+ * ------------------------------------------------------------------- */
+const OmeChat = {
+  items: [],
+  queue: [],
+  busy: false,
+  info: { open: false, desktop: false },     // beim Zuschauer: vom Host
+
+  /* ---------- HOST ---------- */
+  submit(text, actor) {
+    const clean = String(text || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
+    if (!clean) return false;
+    if (!DESKTOP) { actor.reply('Der Ome-Chat geht nur, wenn der Host die Desktop-App benutzt', 'err'); return false; }
+    const it = { id: uid(8), from: actor.name, text: clean, t: Date.now(), st: 'wait' };
+    this.items.push(it);
+    if (this.items.length > 100) this.items.shift();
+    this.render();
+    Host.broadcast({ type: 'omeChat', it });
+    Log.ghost(`🌐 ${actor.name} → Ome: ${clean}`);
+    this.queue.push(it);
+    this.pump();
+    return true;
+  },
+
+  async pump() {
+    if (this.busy) return;
+    this.busy = true;
+    while (this.queue.length) {
+      const it = this.queue.shift();
+      try {
+        const r = await DESKTOP.typeOme({ ...Target.args(), text: it.text, hint: Settings.s.omeChatHint });
+        if (!r.ok) throw new Error(r.error);
+        const kind = r.result.split('|')[0];
+        it.st = kind === 'SENT' ? 'ok' : 'err';
+        it.err = {
+          NOWIN: 'Ome-Fenster nicht gefunden', NOFOCUS: 'Ome-Fenster ließ sich nicht aktivieren',
+          NOINPUT: 'Chatfeld in Ome nicht gefunden', FOCUSLOST: 'Chatfeld hatte keinen Fokus – nichts getippt',
+          PARTIAL: 'Nur teilweise getippt',
+        }[kind] || (kind === 'SENT' ? '' : r.result);
+      } catch (e) {
+        it.st = 'err';
+        it.err = e.message;
+      }
+      if (it.st === 'err') Log.warn(`Ome-Chat: „${it.text}“ – ${it.err}`);
+      this.render();
+      Host.broadcast({ type: 'omeChatUpd', it });
+      await sleep(250);
+    }
+    this.busy = false;
+  },
+
+  clear(by) {
+    this.items = [];
+    this.render();
+    Host.broadcast({ type: 'omeChatAll', items: [] });
+    ChatHost.system(`🗑 Ome-Chat-Verlauf geleert (${by})`);
+  },
+
+  /* ---------- Anzeige (alle) ---------- */
+  setAll(list) { this.items = (list || []).slice(-100); this.render(); },
+
+  upsert(it) {
+    const i = this.items.findIndex(x => x.id === it.id);
+    if (i >= 0) this.items[i] = it; else { this.items.push(it); if (this.items.length > 100) this.items.shift(); }
+    this.render();
+  },
+
+  render() {
+    const ul = $('#omeChatList');
+    const nearBottom = ul.scrollHeight - ul.scrollTop - ul.clientHeight < 60;
+    ul.replaceChildren();
+    if (!this.items.length) ul.append(h('li', { class: 'chat-empty', text: 'Noch nichts an Ome geschickt.' }));
+    for (const m of this.items) {
+      const st = m.st === 'ok' ? '✓' : m.st === 'err' ? '✗' : '⏳';
+      const li = h('li', {},
+        h('span', { class: 't', text: shortTime(new Date(m.t)).slice(0, 5) }),
+        h('span', { class: 'who', text: m.from + ':' }),
+        m.text,
+        h('span', { class: 'st ' + (m.st || ''), text: st, title: m.err || (m.st === 'ok' ? 'in Ome geschrieben' : 'wird getippt …') }));
+      li.querySelector('.who').style.color = ChatView.color(m.from);
+      ul.append(li);
+    }
+    if (nearBottom) ul.scrollTop = ul.scrollHeight;
+    this.renderInput();
+  },
+
+  canWrite() {
+    if (App.role === 'host') return !!DESKTOP;
+    return this.info.desktop && (this.info.open || Admin.unlocked);
+  },
+
+  renderInput() {
+    const ok = this.canWrite();
+    $('#omeChatInput').disabled = !ok;
+    $('#btnOmeChatSend').disabled = !ok;
+    let note = '';
+    if (App.role === 'host' && !DESKTOP) note = 'Geht nur in der Desktop-App.';
+    else if (App.role === 'viewer' && !this.info.desktop) note = 'Der Host benutzt die Webseite – Ome-Chat geht nur mit der Desktop-App.';
+    else if (App.role === 'viewer' && !ok) note = '🔒 Der Host hat das Schreiben in den Ome-Chat gerade gesperrt.';
+    $('#omeChatNote').textContent = note;
+    showEl($('#omeChatNote'), !!note);
+  },
+};
+
+/* ---------------------------------------------------------------------
+ * Konten: accounts.json im GitHub-Repo (nur Salz + Prüfwert, nie Passwörter).
+ * Anmeldung = PBKDF2-Schlüssel aus Passwort; der Host prüft den Schlüssel
+ * jedes Zuschauers gegen den Prüfwert. Admin legt Konten über die GitHub-API an.
+ * ------------------------------------------------------------------- */
+const myName = () => (Accounts.me && Accounts.me.name) || 'Host';
+const ACC_REPO = 'DevWasserMelone/omeparty';
+const ACC_URL = 'https://devwassermelone.github.io/omeparty/accounts.json';
+const ACC_ITER = 150000;
+const normName = s => String(s || '').trim().toLowerCase();
+const bufHex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
+
+const Accounts = {
+  data: { v: 1, users: [] },
+  me: null,                 // { name, key, admin }
+  loadedAt: 0,
+
+  async load(force) {
+    if (!force && this.loadedAt && Date.now() - this.loadedAt < 60000) return this.data;
+    const tries = [ACC_URL + '?t=' + Date.now(), 'accounts.json?t=' + Date.now()];
+    for (const url of tries) {
+      try {
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok) continue;
+        const d = await r.json();
+        if (d && Array.isArray(d.users)) {
+          this.data = d;
+          this.loadedAt = Date.now();
+          try { localStorage.setItem('omeparty.accCache', JSON.stringify(d)); } catch { /* egal */ }
+          return d;
+        }
+      } catch { /* nächste Quelle */ }
+    }
+    try {
+      const d = JSON.parse(localStorage.getItem('omeparty.accCache') || 'null');
+      if (d && Array.isArray(d.users)) { this.data = d; return d; }
+    } catch { /* egal */ }
+    throw new Error('Kontenliste nicht erreichbar – Internet prüfen');
+  },
+
+  find(name) { return this.data.users.find(u => u.name === normName(name)) || null; },
+
+  async derive(pw, salt, iter) {
+    const enc = new TextEncoder();
+    const k = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: iter }, k, 256);
+    return bufHex(bits);
+  },
+
+  /** Schlüssel gegen die Liste prüfen → Konto oder null (lädt bei Unbekannt einmal neu) */
+  async verify(name, key) {
+    if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) return null;
+    let u = this.find(name);
+    if (!u || sha256Hex(key) !== u.verifier) { await this.load(true).catch(() => {}); u = this.find(name); }
+    return u && sha256Hex(key) === u.verifier ? u : null;
+  },
+
+  async login(name, pw) {
+    await this.load(true);
+    const u = this.find(name);
+    if (!u) throw new Error('Benutzername oder Passwort falsch');
+    const key = await this.derive(pw, u.salt, u.iter || ACC_ITER);
+    if (sha256Hex(key) !== u.verifier) throw new Error('Benutzername oder Passwort falsch');
+    return { name: u.name, key, admin: !!u.admin };
+  },
+
+  async loginKey(name, key) {
+    try { await this.load(true); } catch { /* Cache reicht */ }
+    const u = await this.verify(name, key);
+    return u ? { name: u.name, key, admin: !!u.admin } : null;
+  },
+
+  saved() { try { return JSON.parse(localStorage.getItem('omeparty.acct') || '{}') || {}; } catch { return {}; } },
+
+  setMe(me, { remember, auto } = {}) {
+    this.me = me;
+    try {
+      sessionStorage.setItem('omeparty.session', JSON.stringify({ name: me.name, key: me.key }));
+      localStorage.setItem('omeparty.acct', JSON.stringify(remember
+        ? { name: me.name, key: me.key, remember: true, auto: !!auto }
+        : { name: me.name, remember: false, auto: false }));
+    } catch { /* egal */ }
+  },
+
+  logout() {
+    const s = this.saved();
+    try {
+      sessionStorage.removeItem('omeparty.session');
+      sessionStorage.removeItem('omeparty.adminH');
+      localStorage.setItem('omeparty.acct', JSON.stringify({ name: s.name || '', remember: !!s.remember, auto: false }));
+    } catch { /* egal */ }
+    location.href = location.pathname;
+  },
+
+  /* ---------- Verwaltung (Admin) über die GitHub-API ---------- */
+  async token() {
+    let t = '';
+    try { t = localStorage.getItem('omeparty.ghToken') || ''; } catch { /* egal */ }
+    if (!t && DESKTOP && DESKTOP.ghToken) t = await DESKTOP.ghToken();
+    return t;
+  },
+
+  /** Aktuelle Datei von GitHub holen, fn(users) ändern lassen, zurückschreiben */
+  async mutate(fn, message) {
+    const tok = await this.token();
+    if (!tok) throw new Error('Kein GitHub-Zugang (unten „GitHub-Zugang“ einen Token eintragen)');
+    const api = `https://api.github.com/repos/${ACC_REPO}/contents/accounts.json`;
+    const hdr = { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' };
+    const g = await fetch(api + '?ref=main&t=' + Date.now(), { headers: hdr, cache: 'no-store' });
+    let sha, users = [];
+    if (g.ok) {
+      const j = await g.json();
+      sha = j.sha;
+      const txt = decodeURIComponent(escape(atob(String(j.content || '').replace(/\s/g, ''))));
+      users = (JSON.parse(txt).users || []);
+    } else if (g.status !== 404) {
+      throw new Error(`GitHub ${g.status}` + (g.status === 401 ? ' – Token ungültig' : ''));
+    }
+    users = fn(users.slice()) || users;
+    if (!users.some(u => u.admin)) throw new Error('Es muss mindestens ein Admin-Konto geben');
+    const body = JSON.stringify({ v: 1, users }, null, 2) + '\n';
+    const p = await fetch(api, {
+      method: 'PUT',
+      headers: { ...hdr, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, content: btoa(unescape(encodeURIComponent(body))), sha, branch: 'main' }),
+    });
+    if (!p.ok) {
+      let t = '';
+      try { t = (await p.json()).message || ''; } catch { /* egal */ }
+      throw new Error(`GitHub ${p.status}${t ? ': ' + t : ''}`);
+    }
+    this.data = { v: 1, users };
+    this.loadedAt = Date.now();
+    try { localStorage.setItem('omeparty.accCache', JSON.stringify(this.data)); } catch { /* egal */ }
+  },
+
+  async makeUser(name, pw, admin) {
+    const salt = bufHex(crypto.getRandomValues(new Uint8Array(16)));
+    const key = await this.derive(pw, salt, ACC_ITER);
+    return { name, salt, iter: ACC_ITER, verifier: sha256Hex(key), admin: !!admin };
+  },
+};
+
+/* Anmeldebildschirm */
+const AccUI = {
+  async init() {
+    const s = Accounts.saved();
+    $('#inpAccName').value = s.name || '';
+    $('#chkAccRemember').checked = !!s.remember;
+    $('#chkAccAuto').checked = !!s.auto;
+    $('#chkAccAuto').addEventListener('change', e => { if (e.target.checked) $('#chkAccRemember').checked = true; });
+    $('#chkAccRemember').addEventListener('change', e => { if (!e.target.checked) $('#chkAccAuto').checked = false; });
+    $('#loginAccForm').addEventListener('submit', e => { e.preventDefault(); this.submit(); });
+    $('#btnLogout').addEventListener('click', () => Accounts.logout());
+
+    let sess = null;
+    try { sess = JSON.parse(sessionStorage.getItem('omeparty.session') || 'null'); } catch { /* egal */ }
+    const quick = (sess && sess.key && sess) || (s.auto && s.key ? s : null);
+    if (quick) {
+      this.msg('Melde an …');
+      const me = await Accounts.loginKey(quick.name, quick.key);
+      if (me) { Accounts.setMe(me, { remember: !!s.key, auto: !!s.auto }); this.done(); return; }
+      this.msg('Gespeicherte Anmeldung ist nicht mehr gültig – bitte neu anmelden.');
+    } else {
+      this.msg('');
+    }
+    showEl($('#screenLogin'), true);
+    ($('#inpAccName').value ? $('#inpAccPw') : $('#inpAccName')).focus();
+  },
+
+  msg(t) { $('#accMsg').textContent = t; },
+
+  async submit() {
+    const name = $('#inpAccName').value, pw = $('#inpAccPw').value;
+    if (!name.trim() || !pw) { this.msg('Benutzername und Passwort eingeben'); return; }
+    const btn = $('#btnAccLogin');
+    btn.disabled = true;
+    this.msg('Prüfe …');
+    try {
+      const me = await Accounts.login(name, pw);
+      Accounts.setMe(me, { remember: $('#chkAccRemember').checked, auto: $('#chkAccAuto').checked });
+      $('#inpAccPw').value = '';
+      this.done();
+    } catch (e) {
+      this.msg('❌ ' + e.message);
+      Log.warn('Anmeldung fehlgeschlagen: ' + e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  },
+
+  done() {
+    const me = Accounts.me;
+    Log.ok(`Angemeldet als ${me.name}${me.admin ? ' (Admin)' : ''}`);
+    document.body.classList.add('logged-in');
+    $('#accName').textContent = me.name;
+    $('#roleAccName').textContent = me.name;
+    showEl($('#screenLogin'), false);
+    App.afterLogin();
+  },
+};
+
+/* Admin-Menü → Konten */
+const AccAdmin = {
+  status(t, kind) { const el = $('#accStatus'); el.textContent = t; el.dataset.kind = kind || ''; },
+
+  async render() {
+    const ul = $('#accList');
+    try { await Accounts.load(true); } catch (e) { this.status(e.message, 'err'); }
+    ul.replaceChildren(...Accounts.data.users.map(u => h('li', {},
+      h('span', { class: 'm-icon', text: u.admin ? '👑' : '👤' }),
+      h('span', { class: 'm-name' }, h('b', { text: u.name }), h('span', { class: 'muted small', text: u.admin ? ' · Admin' : '' })),
+      h('button', { class: 'btn small', text: u.admin ? '👤' : '👑', title: u.admin ? 'Admin-Rechte entziehen' : 'Zum Admin machen', onclick: () => this.setAdmin(u.name, !u.admin) }),
+      h('button', { class: 'btn small', text: '🔑', title: 'Passwort neu setzen', onclick: () => this.reset(u.name) }),
+      h('button', { class: 'btn small danger', text: '🗑', title: 'Konto löschen', onclick: () => this.remove(u.name) }))));
+    if (!Accounts.data.users.length) ul.append(h('li', { class: 'muted small', text: 'Noch keine Konten.' }));
+    const tok = await Accounts.token().catch(() => '');
+    $('#ghTokenState').textContent = tok ? '✓ verbunden' : '✗ fehlt';
+  },
+
+  async run(fn, msg, okText) {
+    this.status('Speichere auf GitHub …');
+    try {
+      await Accounts.mutate(fn, msg);
+      this.status('✓ ' + okText + ' – in ca. 1 Minute überall aktiv', 'ok');
+      Log.ok('Konten: ' + okText);
+    } catch (e) {
+      this.status('✗ ' + e.message, 'err');
+      Log.error('Konten: ' + e.message);
+    }
+    this.render();
+  },
+
+  async add() {
+    const name = normName($('#accNewName').value), pw = $('#accNewPw').value, admin = $('#accNewAdmin').checked;
+    if (!/^[a-z0-9_.\-]{2,20}$/.test(name)) { this.status('Name: 2–20 Zeichen, nur a–z, 0–9, _ . -', 'err'); return; }
+    if (pw.length < 6) { this.status('Passwort: mindestens 6 Zeichen', 'err'); return; }
+    this.status('Erzeuge Prüfwert …');
+    const u = await Accounts.makeUser(name, pw, admin);
+    $('#accNewPw').value = '';
+    await this.run(list => {
+      if (list.some(x => x.name === name)) throw new Error(`„${name}“ gibt es schon`);
+      return [...list, u];
+    }, `Konto ${name} anlegen`, `Konto „${name}“ angelegt`);
+    $('#accNewName').value = '';
+    $('#accNewAdmin').checked = false;
+  },
+
+  async reset(name) {
+    const pw = prompt(`Neues Passwort für „${name}“ (mind. 6 Zeichen):`);
+    if (pw == null) return;
+    if (pw.length < 6) { this.status('Passwort: mindestens 6 Zeichen', 'err'); return; }
+    const nu = await Accounts.makeUser(name, pw, false);
+    await this.run(list => list.map(x => (x.name === name ? { ...nu, admin: !!x.admin } : x)), `Passwort ${name}`, `Passwort von „${name}“ geändert`);
+  },
+
+  async setAdmin(name, on) {
+    await this.run(list => list.map(x => (x.name === name ? { ...x, admin: on } : x)), `Admin ${name}`, `„${name}“ ist ${on ? 'jetzt Admin' : 'kein Admin mehr'}`);
+  },
+
+  async remove(name) {
+    if (Accounts.me && name === Accounts.me.name) { this.status('Du kannst dein eigenes Konto nicht löschen', 'err'); return; }
+    if (!confirm(`Konto „${name}“ wirklich löschen?`)) return;
+    await this.run(list => list.filter(x => x.name !== name), `Konto ${name} löschen`, `Konto „${name}“ gelöscht`);
+  },
+
+  bind() {
+    $('#btnAccAdd').addEventListener('click', () => this.add());
+    $('#ghTokenInp').addEventListener('change', e => {
+      const v = e.target.value.trim();
+      try { if (v) localStorage.setItem('omeparty.ghToken', v); else localStorage.removeItem('omeparty.ghToken'); } catch { /* egal */ }
+      e.target.value = '';
+      this.render();
+    });
+  },
+};
+
 /* ---------------------------------------------------------------------
  * Admin (Passwort-Login – lokal beim Host oder per Challenge beim Viewer)
  * ------------------------------------------------------------------- */
-const ADMIN_ONLY = new Set(['clearChat', 'resetStats', 'addSim', 'simAction', 'testWebhook']);
+const ADMIN_ONLY = new Set(['clearChat', 'clearOmeChat', 'resetStats', 'addSim', 'simAction', 'testWebhook']);
 
 const Admin = {
   unlocked: false,
@@ -656,7 +1338,7 @@ const Admin = {
     if (on) { Log.ok('👑 Admin-Modus aktiv'); toast('Admin-Modus aktiv', 'ok'); }
     else Log.info('Admin-Modus beendet');
     if (App.role === 'host') Host.update();
-    else UI.refreshCtl();
+    else { UI.refreshCtl(); UI.renderShot(); OmeChat.renderInput(); }
   },
 
   logout() {
@@ -708,11 +1390,12 @@ const Host = {
     Camera.auto();                           // echte Kamera automatisch holen (bei „belegt“: weiter versuchen)
     Custom.restore();
     ChatView.setAll([]);
+    OmeChat.render();
     UI.syncVoteControls();
 
     let h0 = null;
     try { h0 = sessionStorage.getItem('omeparty.adminH'); } catch { /* egal */ }
-    if (h0 && h0 === CONFIG.adminHash) Admin.setUnlocked(true);
+    if ((h0 && h0 === CONFIG.adminHash) || (Accounts.me && Accounts.me.admin)) Admin.setUnlocked(true);
 
     let code = null;
     try { code = sessionStorage.getItem('omeparty.hostCode'); } catch { /* egal */ }
@@ -726,7 +1409,7 @@ const Host = {
   makeCode() { return 'OME-' + String(Math.floor(1000 + Math.random() * 9000)); },
 
   localActor() {
-    return { id: 'host', name: 'Host', isHost: true, isAdmin: Admin.unlocked, reply: (m, k) => toast(m, k) };
+    return { id: 'host', name: myName(), isHost: true, isAdmin: Admin.unlocked, reply: (m, k) => toast(m, k) };
   },
 
   remoteActor(id, v) {
@@ -790,13 +1473,11 @@ const Host = {
         try { existing.conn.close(); } catch { /* egal */ }
       }
       const v = {
-        conn, name, lastSeen: Date.now(), sim: false, isAdmin: false,
-        nonce: uid(12) + uid(12), lastChat: 0, authFails: 0, authLockUntil: 0, greeted: !!existing,
+        conn, name, lastSeen: Date.now(), joinedAt: Date.now(), sim: false, isAdmin: false, authed: false,
+        nonce: uid(12) + uid(12), lastChat: 0, authFails: 0, authLockUntil: 0, greeted: !!(existing && existing.greeted),
       };
       this.conns.set(conn.peer, v);
-      Log.ok(`Zuschauer verbunden: ${name} [${conn.peer}]`);
-      this.sendTo(v, { type: 'welcome', nonce: v.nonce, chat: ChatHost.history.slice(-CONFIG.chatHistory), v: CONFIG.version });
-      this.update();
+      Log.net(`Datenkanal offen: ${name} [${conn.peer}] – warte auf Anmeldung`);
     });
     conn.on('data', d => this.handle(conn.peer, d, conn));
     conn.on('close', () => {
@@ -814,6 +1495,7 @@ const Host = {
     Uploads.dropActor(id);
     Log.warn(`Zuschauer weg: ${v.name} – ${reason}`);
     if (v.conn) { try { v.conn.close(); } catch { /* egal */ } }
+    if (!v.authed) return;
     ChatHost.system(`🚪 ${v.name} hat den Raum verlassen`);
     this.update();
     this.checkSkip('Teilnehmer-Änderung');
@@ -825,14 +1507,31 @@ const Host = {
     const v = this.conns.get(from);
     if (!v || (conn && v.conn !== conn)) return;
     v.lastSeen = Date.now();
+    if (!v.authed && !v.sim) {
+      if (msg.type === 'hello') this.auth(from, v, msg);
+      else if (msg.type === 'ping') this.sendTo(v, { type: 'pong', t: msg.t });
+      return;
+    }
 
     switch (msg.type) {
       case 'hello':
-        v.name = String(msg.name || v.name).trim().slice(0, 20) || v.name;
-        Log.net(`← ${v.name}: hello (v${msg.v || '?'})`);
-        if (!v.greeted) { v.greeted = true; ChatHost.system(`👋 ${v.name} ist beigetreten`); }
-        this.update();
         break;
+      case 'shotReq': {
+        const kind = msg.kind === 'clip' ? 'clip' : 'shot';
+        if (!Settings.s.viewerShots && !v.isAdmin) { this.sendTo(v, { type: 'toast', msg: 'Der Host hat Aufnahmen für Zuschauer gerade aus', kind: 'warn' }); return; }
+        const key = 'last_' + kind, cd = kind === 'clip' ? 5000 : 800;
+        if (Date.now() - (v[key] || 0) < cd) { this.sendTo(v, { type: 'toast', msg: 'Kurz warten 🙂', kind: 'warn' }); return; }
+        v[key] = Date.now();
+        this.capture(kind, this.remoteActor(from, v));
+        break;
+      }
+      case 'omeChat': {
+        if (!Settings.s.viewerOmeChat && !v.isAdmin) { this.sendTo(v, { type: 'toast', msg: 'Der Host hat den Ome-Chat für Zuschauer gesperrt', kind: 'warn' }); return; }
+        const wait = 2000 - (Date.now() - (v.lastOme || 0));
+        if (wait > 0) { this.sendTo(v, { type: 'toast', msg: `Langsam 🙂 noch ${Math.ceil(wait / 1000)} s`, kind: 'warn' }); return; }
+        if (OmeChat.submit(msg.text, this.remoteActor(from, v))) v.lastOme = Date.now();
+        break;
+      }
       case 'ping':
         this.sendTo(v, { type: 'pong', t: msg.t });
         break;
@@ -884,6 +1583,36 @@ const Host = {
     }
   },
 
+  /** Anmeldung eines Zuschauers: Konto + Schlüssel gegen accounts.json prüfen */
+  async auth(from, v, msg) {
+    if (v.authBusy) return;
+    v.authBusy = true;
+    const u = await Accounts.verify(msg.acct, msg.key);
+    v.authBusy = false;
+    if (this.conns.get(from) !== v) return;
+    if (!u) {
+      Log.warn(`Anmeldung abgelehnt: „${String(msg.acct || msg.name || '?').slice(0, 20)}“ [${from}]`);
+      this.sendTo(v, { type: 'denied', msg: msg.key ? 'Konto ungültig – bitte neu anmelden' : 'Bitte OmeParty aktualisieren und anmelden' });
+      setTimeout(() => this.dropViewer(from, 'nicht angemeldet'), 800);
+      return;
+    }
+    for (const [id, o] of this.conns) {                 // gleiches Konto doppelt? → alte Verbindung weg
+      if (id !== from && o.authed && o.name === u.name && !o.sim) this.dropViewer(id, 'neu angemeldet');
+    }
+    v.authed = true;
+    v.name = u.name;
+    v.isAdmin = !!u.admin;
+    Log.ok(`Zuschauer angemeldet: ${v.name}${v.isAdmin ? ' 👑' : ''} (v${msg.v || '?'})`);
+    this.sendTo(v, {
+      type: 'welcome', nonce: v.nonce, v: CONFIG.version,
+      chat: ChatHost.history.slice(-CONFIG.chatHistory), omeChat: OmeChat.items.slice(-50),
+    });
+    if (v.isAdmin) this.sendTo(v, { type: 'adminOk' });
+    if (!v.greeted) { v.greeted = true; ChatHost.system(`👋 ${v.name} ist beigetreten`); }
+    this.update();
+    this.checkSkip('Teilnehmer-Änderung');
+  },
+
   /* Alle Steueraktionen (Host lokal ODER Remote-Admin) laufen hier durch */
   exec(action, p, actor) {
     const deny = text => { actor.reply(text, 'err'); Log.warn(`Aktion "${action}" von ${actor.name} abgelehnt: ${text}`); return false; };
@@ -917,23 +1646,22 @@ const Host = {
         if (actor.isHost) return deny('Host lädt direkt hoch');
         return Uploads.handle(action, p, actor);
       case 'screenshot':
-        Shot.take(actor.name)
-          .then(() => {
-            actor.reply('📸 Screenshot an Discord gesendet', 'ok');
-            ChatHost.system(`📸 ${actor.name} hat einen Screenshot an Discord geschickt`);
-          })
-          .catch(e => { actor.reply('Screenshot fehlgeschlagen: ' + e.message, 'err'); Log.error('Screenshot: ' + e.message); });
+      case 'clip':
+        this.capture(action === 'clip' ? 'clip' : 'shot', actor);
         return true;
       case 'findWindow':
-        if (!DESKTOP) return deny('Fenstersuche geht nur, wenn der Host die Desktop-App benutzt');
-        Desktop.find()
+        if (!DESKTOP) return deny('Fenster-Test geht nur, wenn der Host die Desktop-App benutzt');
+        Desktop.test()
           .then(r => {
-            if (r.matches.length) actor.reply(`✓ Gefunden: „${r.matches[0]}“`, 'ok');
-            else actor.reply(`Kein Fenster mit „${Settings.s.omeTitle}“. Offen sind u. a.: ${r.all.slice(0, 5).join(' · ') || '–'}`, 'warn');
-            Log.info('Fenstersuche', r.matches.length ? r.matches : r.all.slice(0, 10));
+            if (!r.win) { actor.reply('Ome-Fenster nicht gefunden – Host muss es neu wählen', 'warn'); return; }
+            actor.reply(`„${r.title}“: Skip-Knopf ${r.skip ? '✓' : '✗ nicht gefunden'} · Chatfeld ${r.chat ? '✓' : '✗ nicht gefunden'}`, r.skip && r.chat ? 'ok' : 'warn');
+            Log.info('Fenster-Test', r);
           })
-          .catch(e => actor.reply('Fenstersuche fehlgeschlagen: ' + e.message, 'err'));
+          .catch(e => actor.reply('Fenster-Test fehlgeschlagen: ' + e.message, 'err'));
         return true;
+      case 'clearOmeChat':
+        OmeChat.clear(actor.name);
+        break;
       case 'testWebhook':
         Shot.test(actor.name)
           .then(() => actor.reply('Test-Nachricht an Discord gesendet ✓', 'ok'))
@@ -978,7 +1706,22 @@ const Host = {
     return true;
   },
 
-  participants() { return 1 + this.conns.size; },
+  /** Screenshot/Clip machen; bei Zuschauern/Remote-Admins das Ergebnis zurückschicken */
+  capture(kind, actor) {
+    const v = actor.isHost ? null : this.conns.get(actor.id);
+    const p = kind === 'clip' ? Clip.take(actor.name) : Shot.take(actor.name);
+    p.then(item => {
+      if (v) Media.sendTo(v, item).catch(e => Log.warn('Aufnahme senden: ' + e.message));
+      this.update();
+    }).catch(e => {
+      actor.reply((kind === 'clip' ? 'Clip' : 'Screenshot') + ' fehlgeschlagen: ' + e.message, 'err');
+      Log.error((kind === 'clip' ? 'Clip: ' : 'Screenshot: ') + e.message);
+    });
+  },
+
+  authed() { return Array.from(this.conns.values()).filter(v => v.authed); },
+
+  participants() { return 1 + this.authed().length; },
 
   needed() {
     const n = this.participants();
@@ -1006,7 +1749,7 @@ const Host = {
   },
 
   triggerSkip(trigger) {
-    const voters = Array.from(this.votes).map(id => (id === 'host' ? 'Host' : (this.conns.get(id) || {}).name || id));
+    const voters = Array.from(this.votes).map(id => (id === 'host' ? myName() : (this.conns.get(id) || {}).name || id));
     this.votes.clear();
     Stats.next('Skip-Vote');
     Log.vote(`⏭ SKIP AUSGELÖST – Auslöser: ${trigger} – Stimmen: ${voters.join(', ')}`);
@@ -1042,12 +1785,12 @@ const Host = {
     }
   },
 
-  broadcast(msg) { for (const v of this.conns.values()) this.sendTo(v, msg); },
+  broadcast(msg) { for (const v of this.conns.values()) if (v.authed) this.sendTo(v, msg); },
 
   peopleList() {
     return [
-      { id: 'host', name: 'Host', voted: this.votes.has('host'), admin: Admin.unlocked, sim: false },
-      ...Array.from(this.conns).map(([id, v]) => ({ id, name: v.name, voted: this.votes.has(id), admin: !!v.isAdmin, sim: v.sim })),
+      { id: 'host', name: myName(), voted: this.votes.has('host'), admin: Admin.unlocked, sim: false },
+      ...Array.from(this.conns).filter(([, v]) => v.authed).map(([id, v]) => ({ id, name: v.name, voted: this.votes.has(id), admin: !!v.isAdmin, sim: v.sim })),
     ];
   },
 
@@ -1058,7 +1801,7 @@ const Host = {
       active: Array.from(Engine.active.keys()),
       customPlaying: Engine.customPlaying,
       settings: { ...Settings.s },
-      shot: { ready: Shot.ready(), label: Shot.sourceLabel(), info: Shot.lastInfo, busy: Shot.busy, hasWebhook: !!Settings.s.webhookUrl },
+      shot: { ready: Shot.ready(), clip: Clip.ready(), label: Shot.sourceLabel(), info: Shot.lastInfo, hasWebhook: !!Settings.s.webhookUrl },
       desktop: !!DESKTOP,
       defaultPw: CONFIG.adminHash === CONFIG.defaultAdminHash,
       people: this.peopleList(),
@@ -1076,8 +1819,10 @@ const Host = {
       people: this.peopleList().map(p => p.name),
       stats: Stats.snap(),
       chatMaxLen: Settings.s.chatMaxLen,
+      shots: { allowed: !!Settings.s.viewerShots, ready: Shot.ready(), clip: Clip.ready(), label: Shot.sourceLabel() },
+      omeChat: { open: !!Settings.s.viewerOmeChat, desktop: !!DESKTOP },
     };
-    for (const [id, v] of this.conns) this.sendTo(v, { ...base, youVoted: this.votes.has(id) });
+    for (const [id, v] of this.conns) if (v.authed) this.sendTo(v, { ...base, youVoted: this.votes.has(id) });
   },
 
   sendAdminState() {
@@ -1091,7 +1836,8 @@ const Host = {
 
   update() {
     if (!this.active) return;
-    setPill('pillConn', `Zuschauer: ${this.conns.size}`, this.conns.size ? 'ok' : '');
+    const nv = this.authed().length;
+    setPill('pillConn', `Zuschauer: ${nv}`, nv ? 'ok' : '');
     UI.renderSkip({ ...this.skipState(), youVoted: this.votes.has('host') });
     StatsView.set(Stats.snap());
     UI.refreshCtl();
@@ -1111,6 +1857,7 @@ const Host = {
     const now = Date.now();
     for (const [id, v] of Array.from(this.conns)) {
       if (!v.sim && now - v.lastSeen > CONFIG.viewerTimeoutMs) this.dropViewer(id, 'Timeout');
+      else if (!v.sim && !v.authed && !v.authBusy && now - v.joinedAt > 20000) this.dropViewer(id, 'keine Anmeldung');
     }
     this.sendState();
   },
@@ -1118,7 +1865,7 @@ const Host = {
   addSim() {
     const id = 'sim-' + uid(4);
     const name = `SimBot ${++this.simCount}`;
-    this.conns.set(id, { conn: null, name, lastSeen: Date.now(), sim: true, isAdmin: false, lastChat: 0, greeted: true });
+    this.conns.set(id, { conn: null, name, lastSeen: Date.now(), sim: true, isAdmin: false, authed: true, lastChat: 0, greeted: true });
     Log.ok(`Sim-Zuschauer hinzugefügt: ${name}`);
     ChatHost.system(`👋 ${name} ist beigetreten (Simulation)`);
     this.update();
@@ -1152,14 +1899,13 @@ const Viewer = {
   retries: 0,
   pendingAdminHash: null,
 
-  start(rawCode, rawName) {
+  start(rawCode) {
     const code = normalizeCode(rawCode);
     if (!/^OME-\d{4}$/.test(code)) {
       toast('Ungültiger Raum-Code – Format: OME-1234', 'err');
       return;
     }
-    const name = String(rawName || '').trim().slice(0, 20) || 'Gast-' + uid(3);
-    try { sessionStorage.setItem('omeparty.viewerName', name); } catch { /* egal */ }
+    const name = Accounts.me.name;
     this.code = code;
     this.name = name;
     App.role = 'viewer';
@@ -1247,7 +1993,7 @@ const Viewer = {
       this.lastMsg = Date.now();
       this.setConn('ok', `Verbunden mit ${this.code}`);
       Log.ok('Datenkanal offen');
-      this.send({ type: 'hello', name: this.name, v: CONFIG.version });
+      this.send({ type: 'hello', name: this.name, acct: Accounts.me.name, key: Accounts.me.key, v: CONFIG.version });
     });
     conn.on('data', d => { if (conn === this.conn) this.handle(d); });
     conn.on('close', () => {
@@ -1262,7 +2008,7 @@ const Viewer = {
   },
 
   scheduleRetry() {
-    if (this.retryTimer) return;
+    if (this.retryTimer || this.denied) return;
     const delay = Math.min(15000, 2000 * Math.pow(1.5, this.retries++));
     Log.info(`Neuer Versuch in ${(delay / 1000).toFixed(1)} s`);
     this.retryTimer = setTimeout(() => { this.retryTimer = null; this.connect(); }, delay);
@@ -1348,6 +2094,7 @@ const Viewer = {
       case 'welcome': {
         this.nonce = msg.nonce;
         ChatView.setAll(msg.chat || []);
+        OmeChat.setAll(msg.omeChat || []);
         let hsh = null;
         try { hsh = sessionStorage.getItem('omeparty.adminH'); } catch { /* egal */ }
         if (hsh) this.adminLogin(hsh);              // nach Reconnect automatisch wieder Admin
@@ -1359,6 +2106,8 @@ const Viewer = {
         StatsView.set(msg.stats);
         $('#chatInput').maxLength = msg.chatMaxLen || 200;
         $('#vConnText').textContent = `Verbunden mit ${this.code} · ${msg.total} im Raum`;
+        if (msg.omeChat) { OmeChat.info = msg.omeChat; OmeChat.renderInput(); }
+        UI.renderShot();
         break;
       case 'pong':
         $('#viewerPing').textContent = `${Date.now() - msg.t} ms`;
@@ -1374,7 +2123,7 @@ const Viewer = {
         SkipUI.fire();
         break;
       case 'adminOk':
-        try { sessionStorage.setItem('omeparty.adminH', this.pendingAdminHash); } catch { /* egal */ }
+        if (this.pendingAdminHash) { try { sessionStorage.setItem('omeparty.adminH', this.pendingAdminHash); } catch { /* egal */ } }
         if ($('#dlgLogin').open) $('#dlgLogin').close();
         Admin.setUnlocked(true);
         break;
@@ -1387,6 +2136,24 @@ const Viewer = {
       case 'adminState':
         this.adminState = msg.model;
         UI.refreshCtl();
+        break;
+      case 'mediaStart':
+      case 'mediaChunk':
+      case 'mediaEnd':
+        Media.receive(msg);
+        break;
+      case 'omeChat':
+      case 'omeChatUpd':
+        if (msg.it) OmeChat.upsert(msg.it);
+        break;
+      case 'omeChatAll':
+        OmeChat.setAll(msg.items);
+        break;
+      case 'denied':
+        this.denied = true;
+        Log.error('Host lehnt ab: ' + msg.msg);
+        this.setConn('error', '⛔ ' + (msg.msg || 'abgelehnt'));
+        toast('⛔ ' + (msg.msg || 'Host hat abgelehnt'), 'err', 8000);
         break;
       case 'toast':
         toast(msg.msg, msg.kind || 'info');
@@ -1420,9 +2187,9 @@ const UI = {
   },
 
   renderSkip(st) {
-    $('#skipCount').textContent = `${st.votes} / ${st.total} Stimmen`;
+    $('#skipCount').textContent = `${st.votes} / ${st.needed}`;
     $('#voteFill').style.width = `${Math.min(100, (st.votes / Math.max(1, st.needed)) * 100)}%`;
-    $('#skipInfo').textContent = `Nötig: ${st.needed} · Regel: ${st.modeLabel}`;
+    $('#skipInfo').textContent = `Stimmen zum Skip · ${st.total} im Raum · ${st.modeLabel}`;
     $('#btnSkip').classList.toggle('voted', !!st.youVoted);
   },
 
@@ -1486,20 +2253,36 @@ const UI = {
     }
   },
 
+  /** Aufnahme-Karte + Ome-Chat-Schalter (Host, Admin und Zuschauer) */
   renderShot() {
+    const host = App.role === 'host';
+    const vs = Viewer.state && Viewer.state.shots;
+    const s = host
+      ? { allowed: true, ready: Shot.ready(), clip: Clip.ready(), label: Shot.sourceLabel() }
+      : vs ? { ...vs, allowed: vs.allowed || Admin.unlocked } : null;
+    showEl($('#shotCard'), host || !!(s && s.allowed));
+    const status = $('#shotStatus');
+    if (!s) { $('#btnShot').disabled = $('#btnClip').disabled = true; status.textContent = '–'; return; }
+    $('#shotSource').textContent = s.ready ? `✓ ${s.label || 'Ome'}` : 'kein Ome-Fenster';
+    $('#btnShot').disabled = !s.ready;
+    $('#btnClip').disabled = !s.clip;
+    let hint;
+    if (!s.ready) hint = host ? 'Erst „🎯 Ome-Fenster wählen“.' : 'Der Host hat noch kein Ome-Fenster gewählt.';
+    else if (host) hint = Shot.lastInfo || (s.clip ? 'Bereit · Clip = letzte 15–30 s' : 'Bereit · Clip-Puffer aus');
+    else hint = Media.lastInfo || 'Aufnahmen kommen hier unten an' + (DESKTOP ? ' (+ Bilder/Videos\\OmeParty)' : '');
+    status.textContent = hint;
+
     const m = Ctl.model();
-    const btn = $('#btnShot'), status = $('#shotStatus');
-    if (!m) { btn.disabled = true; status.textContent = '–'; return; }
-    const s = m.shot;
-    $('#shotSource').textContent = s.ready ? `✓ ${s.label}` : 'kein Fenster gewählt';
-    const ti = $('#inpOmeTitle');
-    if (ti !== document.activeElement) ti.value = m.settings.omeTitle || '';
-    btn.disabled = !s.ready || !s.hasWebhook || s.busy;
-    btn.textContent = s.busy ? '⏳ Sende …' : '📸 Screenshot senden';
-    let hint = s.info || '';
-    if (!s.hasWebhook) hint = 'Erst im Admin-Menü → Discord einen Webhook eintragen.';
-    else if (!s.ready) hint = App.role === 'host' ? 'Erst „Ome-Fenster wählen“ klicken.' : 'Der Host muss erst das Ome-Fenster wählen.';
-    status.textContent = hint || 'Bereit.';
+    if (m && m.settings) {
+      $('#chkViewerShots').checked = !!m.settings.viewerShots;
+      $('#chkClipBuffer').checked = !!m.settings.clipBuffer;
+      $('#chkOmeChatOpen').checked = !!m.settings.viewerOmeChat;
+    }
+  },
+
+  shoot(kind) {
+    if (App.role === 'host') return Ctl.run(kind === 'clip' ? 'clip' : 'screenshot');
+    return Viewer.send({ type: 'shotReq', kind });
   },
 
   renderPeople() {
@@ -1534,7 +2317,7 @@ const UI = {
     });
 
     $('#btnSkip').addEventListener('click', () => {
-      if (App.role === 'host') Host.setVote('host', !Host.votes.has('host'), 'Host');
+      if (App.role === 'host') Host.setVote('host', !Host.votes.has('host'), myName());
       else Viewer.send({ type: 'vote' });
     });
 
@@ -1544,7 +2327,7 @@ const UI = {
       const text = inp.value.trim();
       if (!text) return;
       if (App.role === 'host') {
-        ChatHost.post('host', 'Host', text.slice(0, Settings.s.chatMaxLen));
+        ChatHost.post('host', myName(), text.slice(0, Settings.s.chatMaxLen));
         inp.value = '';
       } else if (Viewer.send({ type: 'chat', text }, true)) {
         inp.value = '';
@@ -1561,12 +2344,26 @@ const UI = {
       if (App.role === 'host') Custom.addFiles(files);
       else Viewer.upload(files);
     });
-    $('#btnShot').addEventListener('click', () => Ctl.run('screenshot'));
+    $('#btnShot').addEventListener('click', () => this.shoot('shot'));
+    $('#btnClip').addEventListener('click', () => this.shoot('clip'));
+    $('#chkViewerShots').addEventListener('change', e => Ctl.run('setSettings', { patch: { viewerShots: e.target.checked } }));
+    $('#chkClipBuffer').addEventListener('change', e => Ctl.run('setSettings', { patch: { clipBuffer: e.target.checked } }));
+    $('#chkOmeChatOpen').addEventListener('change', e => Ctl.run('setSettings', { patch: { viewerOmeChat: e.target.checked } }));
+    $('#omeChatForm').addEventListener('submit', e => {
+      e.preventDefault();
+      const inp = $('#omeChatInput');
+      const text = inp.value.trim();
+      if (!text) return;
+      const ok = App.role === 'host' ? OmeChat.submit(text, Host.localActor()) : Viewer.send({ type: 'omeChat', text }, true);
+      if (ok) inp.value = '';
+    });
 
     // Nur Host
     $('#btnPickWindow').addEventListener('click', () => Shot.pick());
-    $('#inpOmeTitle').addEventListener('change', e => Ctl.run('setSettings', { patch: { omeTitle: e.target.value } }));
     $('#btnFindWin').addEventListener('click', () => Ctl.run('findWindow'));
+    $('#btnWinRefresh').addEventListener('click', () => WinPicker.load());
+    $('#btnWinCancel').addEventListener('click', () => WinPicker.done(null));
+    $('#dlgWin').addEventListener('cancel', () => WinPicker.done(null));
     $('#btnCopyCode').addEventListener('click', () => {
       if (Host.code && navigator.clipboard) navigator.clipboard.writeText(Host.code).then(() => toast(`${Host.code} kopiert`, 'ok'));
     });
@@ -1603,7 +2400,11 @@ const UI = {
         const fx = FxLib.enabled()[idx];
         if (fx) Ctl.run('fx', { id: fx.id });
       } else if (e.key === 's' || e.key === 'S') {
-        Host.setVote('host', !Host.votes.has('host'), 'Host');
+        Host.setVote('host', !Host.votes.has('host'), myName());
+      } else if (e.key === 'p' || e.key === 'P') {
+        this.shoot('shot');
+      } else if (e.key === 'c' || e.key === 'C') {
+        this.shoot('clip');
       }
     });
 
@@ -1627,6 +2428,7 @@ const AdminUI = {
         for (const x of $$('#adminTabs .tab')) x.classList.toggle('active', x === t);
         for (const p of $$('#dlgAdmin .tab-panel')) showEl(p, p.dataset.panel === t.dataset.tab);
         this.fill();
+        if (t.dataset.tab === 'accounts') AccAdmin.render();
       });
     }
     for (const el of $$('#dlgAdmin [data-set]')) {
@@ -1648,6 +2450,7 @@ const AdminUI = {
       b.addEventListener('click', () => {
         const a = b.dataset.action;
         if (a === 'clearChat' && !confirm('Chat für alle leeren?')) return;
+        if (a === 'clearOmeChat' && !confirm('Ome-Chat-Verlauf für alle leeren?')) return;
         if (a === 'resetStats' && !confirm('Statistik zurücksetzen?')) return;
         Ctl.run(a);
       });
@@ -1667,6 +2470,7 @@ const AdminUI = {
       Log.info('Neuer Admin-Hash erzeugt – in core.js eintragen');
     });
     $('#btnAdminLogout').addEventListener('click', () => Admin.logout());
+    AccAdmin.bind();
   },
 
   fill() {
@@ -1729,8 +2533,6 @@ const App = {
     }
     if (CONFIG.adminHash === CONFIG.defaultAdminHash) Log.warn('Admin-Passwort ist noch "admin" – im Admin-Menü → Passwort ändern!');
 
-    try { $('#inpViewerName').value = sessionStorage.getItem('omeparty.viewerName') || ''; } catch { /* egal */ }
-
     // Download-Knopf für die Windows-App (nur auf der Webseite, nicht in der App selbst)
     this.updateClasses();
     let dl = CONFIG.downloadUrl;
@@ -1745,8 +2547,8 @@ const App = {
     }
 
     UI.bind();
-    $('#btnBecomeHost').addEventListener('click', () => Host.start());
-    $('#btnJoin').addEventListener('click', () => Viewer.start($('#inpRoomCode').value, $('#inpViewerName').value));
+    $('#btnBecomeHost').addEventListener('click', () => this.createRoom());
+    $('#btnJoin').addEventListener('click', () => Viewer.start($('#inpRoomCode').value));
     $('#inpRoomCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnJoin').click(); });
     $('#btnReconnect').addEventListener('click', () => Viewer.manualReconnect());
     document.addEventListener('pointerdown', () => Sfx.resume(), { passive: true });
@@ -1761,12 +2563,41 @@ const App = {
       if ($('#dlgAdmin').open) AdminUI.fill();
     }, 1000);
 
+    AccUI.init();
+  },
+
+  /** nach der Anmeldung: Rollenwahl (oder direkt per URL ?role=…) */
+  afterLogin() {
     const q = new URLSearchParams(location.search);
-    if (q.get('role') === 'viewer' && q.get('code')) {
-      if (q.get('name')) $('#inpViewerName').value = q.get('name');
-      Viewer.start(q.get('code'), $('#inpViewerName').value);
-    } else if (q.get('role') === 'host') {
-      Host.start();
+    if (q.get('role') === 'viewer' && q.get('code')) Viewer.start(q.get('code'));
+    else if (q.get('role') === 'host') Host.start();
+    else showEl($('#screenRole'), true);
+  },
+
+  /** Raum erstellen: erst das Ome-Fenster festlegen (automatisch oder per Auswahl) */
+  async createRoom() {
+    const btn = $('#btnBecomeHost');
+    btn.disabled = true;
+    try {
+      Settings.load();
+      if (DESKTOP) {
+        let w = null;
+        try {
+          const r = await DESKTOP.listWindows(Settings.s.omeTitle);
+          const hits = r.ok ? r.list.filter(x => x.match) : [];
+          if (hits.length === 1) w = hits[0];
+        } catch (e) { Log.warn('Fenstersuche: ' + e.message); }
+        if (!w) w = await WinPicker.open({ required: true });
+        if (!w) { toast('Ohne Ome-Fenster kein Raum – Ome im Browser öffnen und nochmal', 'warn', 5000); return; }
+        Host.start();
+        Target.set(w);
+      } else {
+        toast('Wähle jetzt das Fenster/den Tab, in dem Ome läuft', 'info', 5000);
+        if (!(await Shot.pick())) { toast('Ohne Ome-Fenster kein Raum – nochmal versuchen', 'warn', 5000); return; }
+        Host.start();
+      }
+    } finally {
+      btn.disabled = false;
     }
   },
 
@@ -1966,7 +2797,12 @@ const Updater = {
       if (r.web && r.web.changed) this.webPending = r.web.version;
 
       if (r.app && r.app.available) {
-        if (r.app.canInstall) {
+        if (r.app.canInstall && !App.role) {             // noch in keinem Raum → gleich selbst ersetzen
+          Log.info(`App-Update v${r.app.latest} wird automatisch installiert`);
+          this.busy = false;
+          this.installApp();
+          return;
+        } else if (r.app.canInstall) {
           this.bar(`App-Update v${r.app.latest} verfügbar (${r.app.sizeMb} MB). Die App startet danach neu.`, '⬇ Jetzt updaten', () => this.installApp());
         } else {
           this.bar(`App-Update v${r.app.latest} verfügbar – bitte neue OmeParty.exe von der Webseite laden.`);

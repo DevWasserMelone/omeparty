@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "users": [
+    {
+      "name": "devmelone",
+      "salt": "92fa368348dcdfbf87419b60313014e0",
+      "iter": 150000,
+      "verifier": "a3923b0f3bdba16ace631a9606e918254af244bd3f0750c23ca7a52f0e6b8d5b",
+      "admin": true
+    }
+  ]
+}

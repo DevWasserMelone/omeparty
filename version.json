@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.0",
-    "minApp":  "0.7.0",
+    "version":  "0.8.0",
+    "minApp":  "0.8.0",
     "files":  [
                   "index.html",
                   "style.css",
