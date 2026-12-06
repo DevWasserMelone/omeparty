@@ -1036,10 +1036,15 @@ const Accounts = {
 
   async load(force) {
     if (!force && this.loadedAt && Date.now() - this.loadedAt < 60000) return this.data;
-    const tries = [ACC_URL + '?t=' + Date.now(), 'accounts.json?t=' + Date.now()];
-    for (const url of tries) {
+    const t = Date.now();
+    const tries = [    // 1) direkt aus dem Repo (sofort aktuell), 2) Webseite, 3) mitgelieferte Datei
+      [`https://api.github.com/repos/${ACC_REPO}/contents/accounts.json?ref=main&t=${t}`, { Accept: 'application/vnd.github.raw' }],
+      [ACC_URL + '?t=' + t, {}],
+      ['accounts.json?t=' + t, {}],
+    ];
+    for (const [url, headers] of tries) {
       try {
-        const r = await fetch(url, { cache: 'no-store' });
+        const r = await fetch(url, { cache: 'no-store', headers });
         if (!r.ok) continue;
         const d = await r.json();
         if (d && Array.isArray(d.users)) {
