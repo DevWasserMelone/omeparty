@@ -7,6 +7,13 @@
       "iter": 150000,
       "verifier": "a3923b0f3bdba16ace631a9606e918254af244bd3f0750c23ca7a52f0e6b8d5b",
       "admin": true
+    },
+    {
+      "name": "devtest123",
+      "salt": "1832e9f5e1c65cf0c87dedbcebd4bee6",
+      "iter": 150000,
+      "verifier": "474319bc24489ec830dec2524092d2e1fdb0889089d31c673940e90bdc045318",
+      "admin": false
     }
   ]
 }
