@@ -27,7 +27,7 @@
       "salt": "c64852dcdff8135f1ac88e4ae640a77a",
       "iter": 150000,
       "verifier": "3a3f591f23a5dcd6b8064865dce1fd784361e451d8ac884c905a7fab26cd04aa",
-      "admin": false
+      "admin": true
     },
     {
       "name": "bigdaddynigger",
