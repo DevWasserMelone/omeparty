@@ -28,6 +28,13 @@
       "iter": 150000,
       "verifier": "3a3f591f23a5dcd6b8064865dce1fd784361e451d8ac884c905a7fab26cd04aa",
       "admin": false
+    },
+    {
+      "name": "bigdaddynigger",
+      "salt": "b4cb6cd8bffca024d4e40ac9ca67878c",
+      "iter": 150000,
+      "verifier": "bf483a9e3c83845ffb16fbbd0673aec25e9d76be433ae7672a558246a39ae2e4",
+      "admin": false
     }
   ]
 }
