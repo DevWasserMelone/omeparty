@@ -14,6 +14,13 @@
       "iter": 150000,
       "verifier": "474319bc24489ec830dec2524092d2e1fdb0889089d31c673940e90bdc045318",
       "admin": false
+    },
+    {
+      "name": "nilus1002",
+      "salt": "10e31b9f2246ded9b268d13a9b4b2a90",
+      "iter": 150000,
+      "verifier": "4ced11fe97c821cd2329bf9e459395cbc69712505928c098d67281eee08bbb43",
+      "admin": false
     }
   ]
 }
