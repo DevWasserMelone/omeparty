@@ -1,7 +1,7 @@
 {
   "v": 1,
   "title": "How to use Kamera",
-  "text": "# Vorbereitung\n- Ome.tv im Browser öffnen und die Kamera erlauben.\n- In der OmeParty-App auf „Raum erstellen“ – das Ome-Fenster wird automatisch gefunden (sonst aus der Liste wählen).\n\n# Kamera einstellen\n- In Ome als Kamera „OmeParty Kamera“ auswählen, damit die Effekte zu sehen sind.\n- Unten bei der Kamera kannst du deine echte Webcam wählen.\n\n# Im Raum\n- Den Raum-Code an deine Freunde schicken – sie treten als Zuschauer bei.\n- Effekte: 1 = Flashbang, 2 = Spiegel Gegenüber (✂ legt fest, wo das Gegenüber ist).\n- 📸 Screenshot und 🎬 Clip speichern die letzten Sekunden.\n",
+  "text": "Geräte Manger öffnen\n\nKamera Deaktivieren\n\nOme mit der Kamera aus dem Tool starten\n\nSobald Ome die Kamera vom tool erkannt hat und sich verbunden hat die Kamera über Datei manager wieder aktivieren\n\nIm tool die kamera auswählen und einschalten",
   "by": "devmelone",
-  "at": ""
+  "at": "2026-12-06T13:06:43.811Z"
 }
