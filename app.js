@@ -1382,6 +1382,152 @@ const Requests = {
 };
 
 /* Anmeldebildschirm */
+/* =====================================================================
+ * Anleitung „How to use Kamera“ – für alle lesbar, Admins schreiben sie in der App.
+ * Gespeichert als guide.json im Repo (wie die Kontenliste).
+ * =================================================================== */
+const Guide = {
+  data: null,
+  onGo: null,
+
+  async load() {
+    const t = Date.now();
+    const tries = [
+      [`https://api.github.com/repos/${ACC_REPO}/contents/guide.json?ref=main&t=${t}`, { Accept: 'application/vnd.github.raw' }],
+      [ACC_URL.replace('accounts.json', 'guide.json') + '?t=' + t, {}],
+      ['guide.json?t=' + t, {}],
+    ];
+    for (const [url, headers] of tries) {
+      try {
+        const r = await fetch(url, { cache: 'no-store', headers });
+        if (!r.ok) continue;
+        const d = await r.json();
+        if (d && typeof d.text === 'string') {
+          this.data = d;
+          try { localStorage.setItem('omeparty.guideCache', JSON.stringify(d)); } catch { /* egal */ }
+          return d;
+        }
+      } catch { /* nächste Quelle */ }
+    }
+    try { this.data = JSON.parse(localStorage.getItem('omeparty.guideCache') || 'null'); } catch { /* egal */ }
+    return this.data || { title: 'How to use Kamera', text: '' };
+  },
+
+  skip() { try { return localStorage.getItem('omeparty.guideSkip') === '1'; } catch { return false; } },
+
+  /** einfache Formatierung: „# “ Überschrift, „- “ Aufzählung, sonst Absatz */
+  render(d) {
+    const box = $('#guideView');
+    box.textContent = '';
+    $('#guideTitle').textContent = '📖 ' + (d.title || 'How to use Kamera');
+    let ul = null;
+    for (const raw of String(d.text || '').split('\n')) {
+      const line = raw.trimEnd();
+      if (/^\s*[-*•]\s+/.test(line)) {
+        if (!ul) { ul = h('ul'); box.appendChild(ul); }
+        ul.appendChild(h('li', { text: line.replace(/^\s*[-*•]\s+/, '') }));
+        continue;
+      }
+      ul = null;
+      if (!line.trim()) continue;
+      if (/^#+\s+/.test(line)) box.appendChild(h('h4', { text: line.replace(/^#+\s+/, '') }));
+      else box.appendChild(h('p', { text: line }));
+    }
+    if (!box.childNodes.length) box.appendChild(h('p', { class: 'muted', text: 'Noch keine Anleitung geschrieben.' }));
+    let meta = '';
+    if (d.by) meta = 'von ' + d.by;
+    if (d.at) meta += (meta ? ' · ' : '') + new Date(d.at).toLocaleDateString('de-DE');
+    $('#guideMeta').textContent = meta;
+  },
+
+  async open(opts = {}) {
+    const dlg = $('#dlgGuide');
+    this.onGo = opts.onGo || null;
+    dlg.classList.toggle('host-mode', !!this.onGo);
+    this.setEditing(false);
+    $('#chkGuideSkip').checked = this.skip();
+    if (this.data) this.render(this.data);
+    else $('#guideView').textContent = 'Lädt …';
+    if (!dlg.open) dlg.showModal();
+    this.render(await this.load());
+  },
+
+  setEditing(on) {
+    $('#dlgGuide').classList.toggle('editing', on);
+    showEl($('#guideView'), !on);
+    showEl($('#guideEdit'), on);
+    showEl($('#btnGuideEdit'), !on);
+    if (on) {
+      const d = this.data || {};
+      $('#guideTitleInp').value = d.title || 'How to use Kamera';
+      $('#guideText').value = d.text || '';
+      $('#guideStatus').textContent = '';
+      $('#guideText').focus();
+    }
+  },
+
+  async save() {
+    const st = $('#guideStatus');
+    const btn = $('#btnGuideSave');
+    const d = {
+      v: 1,
+      title: $('#guideTitleInp').value.trim().slice(0, 60) || 'How to use Kamera',
+      text: $('#guideText').value.replace(/\r/g, '').slice(0, 20000),
+      by: myName(),
+      at: new Date().toISOString(),
+    };
+    btn.disabled = true;
+    st.textContent = 'Speichert …';
+    try {
+      const tok = await Accounts.token();
+      if (!tok) throw new Error('Kein GitHub-Zugang (unter 👥 Konten → GitHub-Zugang eintragen)');
+      const api = `https://api.github.com/repos/${ACC_REPO}/contents/guide.json`;
+      const hdr = { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' };
+      const g = await fetch(api + '?ref=main&t=' + Date.now(), { headers: hdr, cache: 'no-store' });
+      let sha;
+      if (g.ok) sha = (await g.json()).sha;
+      else if (g.status !== 404) throw new Error(`GitHub ${g.status}` + (g.status === 401 ? ' – Token ungültig' : ''));
+      const body = JSON.stringify(d, null, 2) + '\n';
+      const p = await fetch(api, {
+        method: 'PUT',
+        headers: { ...hdr, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Anleitung aktualisiert', content: btoa(unescape(encodeURIComponent(body))), sha, branch: 'main' }),
+      });
+      if (!p.ok) {
+        let m = '';
+        try { m = (await p.json()).message || ''; } catch { /* egal */ }
+        throw new Error(`GitHub ${p.status}${m ? ': ' + m : ''}`);
+      }
+      this.data = d;
+      try { localStorage.setItem('omeparty.guideCache', JSON.stringify(d)); } catch { /* egal */ }
+      this.render(d);
+      this.setEditing(false);
+      toast('Anleitung gespeichert – alle sehen sie jetzt', 'ok');
+    } catch (e) {
+      st.textContent = '✗ ' + e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  },
+
+  bind() {
+    $('#btnGuide').addEventListener('click', () => this.open());
+    $('#btnGuideEdit').addEventListener('click', () => this.setEditing(true));
+    $('#btnGuideCancel').addEventListener('click', () => this.setEditing(false));
+    $('#btnGuideSave').addEventListener('click', () => this.save());
+    $('#chkGuideSkip').addEventListener('change', e => {
+      try { localStorage.setItem('omeparty.guideSkip', e.target.checked ? '1' : '0'); } catch { /* egal */ }
+    });
+    $('#btnGuideGo').addEventListener('click', () => {
+      const go = this.onGo;
+      this.onGo = null;
+      $('#dlgGuide').close();
+      if (go) go();
+    });
+    $('#dlgGuide').addEventListener('close', () => { this.onGo = null; });
+  },
+};
+
 const AccUI = {
   async init() {
     const s = Accounts.saved();
@@ -2861,7 +3007,11 @@ const App = {
     }
 
     UI.bind();
-    $('#btnBecomeHost').addEventListener('click', () => this.createRoom());
+    Guide.bind();
+    $('#btnBecomeHost').addEventListener('click', () => {
+      if (Guide.skip()) this.createRoom();
+      else Guide.open({ onGo: () => this.createRoom() });
+    });
     $('#btnJoin').addEventListener('click', () => Viewer.start($('#inpRoomCode').value));
     $('#inpRoomCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnJoin').click(); });
     $('#btnReconnect').addEventListener('click', () => Viewer.manualReconnect());

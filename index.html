@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OmeParty</title>
-  <link rel="stylesheet" href="style.css?v=0.9.1">
+  <link rel="stylesheet" href="style.css?v=0.9.2">
   <!-- PeerJS (öffentlicher PeerJS-Cloud-Signaling-Server) -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
@@ -20,6 +20,7 @@
     <span class="pill host-only" id="pillAudio">Audio: –</span>
   </div>
   <button id="btnUpdate" class="btn small ghost desktop-only" title="Nach Updates suchen">⟳ v–</button>
+  <button id="btnGuide" class="btn small ghost logged-in" title="Anleitung öffnen">📖 Anleitung</button>
   <button id="btnAccounts" class="btn small acc-admin-only" title="Konten verwalten &amp; Anträge annehmen">👥 Konten <span id="accReqBadge" class="badge vote hidden">0</span></button>
   <button id="btnAdmin" class="btn small in-room" title="Admin-Bereich">🔒 Admin</button>
   <button id="btnLeave" class="btn small ghost in-room" title="Seite neu laden und Rolle neu wählen">Rolle wechseln</button>
@@ -291,6 +292,31 @@
     </details>
 </dialog>
 
+<dialog id="dlgGuide" class="dlg wide-dlg guide-dlg">
+  <div class="dlg-head">
+    <h3 id="guideTitle">📖 How to use Kamera</h3>
+    <button class="btn small acc-admin-only" id="btnGuideEdit" title="Anleitung bearbeiten (für alle)">✏ Bearbeiten</button>
+    <button class="btn small" data-close>✕</button>
+  </div>
+  <div id="guideView" class="guide-view"></div>
+  <div id="guideEdit" class="guide-edit hidden">
+    <input id="guideTitleInp" class="wide-inp" maxlength="60" placeholder="Titel">
+    <textarea id="guideText" class="guide-text" placeholder="Anleitung schreiben …&#10;# Überschrift&#10;- Punkt"></textarea>
+    <p class="muted small">Tipp: <b># Text</b> = Überschrift, <b>- Text</b> = Aufzählung. Gespeichert wird auf GitHub – nach dem Speichern sehen es alle.</p>
+    <div class="row end">
+      <span class="muted small" id="guideStatus"></span>
+      <button class="btn" id="btnGuideCancel">Abbrechen</button>
+      <button class="btn primary" id="btnGuideSave">💾 Speichern</button>
+    </div>
+  </div>
+  <div class="row end" id="guideFoot">
+    <span class="muted small" id="guideMeta"></span>
+    <label class="check host-flow"><input type="checkbox" id="chkGuideSkip"> Nicht mehr automatisch zeigen</label>
+    <button class="btn" data-close id="btnGuideClose">Schließen</button>
+    <button class="btn primary host-flow" id="btnGuideGo">Weiter → Raum erstellen</button>
+  </div>
+</dialog>
+
 <dialog id="dlgOpp" class="dlg opp-dlg">
   <div class="dlg-head">
     <h3>🪞 Wo ist das Gegenüber?</h3>
@@ -456,8 +482,8 @@
   <div id="debugBody" class="debug-body" data-filter="all"></div>
 </aside>
 
-<script src="core.js?v=0.9.1"></script>
-<script src="effects.js?v=0.9.1"></script>
-<script src="app.js?v=0.9.1"></script>
+<script src="core.js?v=0.9.2"></script>
+<script src="effects.js?v=0.9.2"></script>
+<script src="app.js?v=0.9.2"></script>
 </body>
 </html>
