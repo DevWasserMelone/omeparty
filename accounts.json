@@ -13,7 +13,7 @@
       "salt": "1832e9f5e1c65cf0c87dedbcebd4bee6",
       "iter": 150000,
       "verifier": "474319bc24489ec830dec2524092d2e1fdb0889089d31c673940e90bdc045318",
-      "admin": true
+      "admin": false
     }
   ]
 }
