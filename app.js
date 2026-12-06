@@ -1160,6 +1160,62 @@ const Accounts = {
   },
 };
 
+/* Konto-Anträge: landen (ohne Passwort, nur Salz + Prüfwert) bei ntfy.sh;
+ * der Admin nimmt sie an → Konto kommt in accounts.json. Anträge halten dort ca. 12 h. */
+const REQ_URL = 'https://ntfy.sh/omeparty-antrag-NzfP3RXJCJju';
+const Requests = {
+  list: [],
+  timer: null,
+
+  async send(name, pw) {
+    const u = await Accounts.makeUser(name, pw, false);
+    const r = await fetch(REQ_URL, { method: 'POST', body: JSON.stringify({ t: 'req', at: Date.now(), ...u }) });
+    if (!r.ok) throw new Error(`Antrag konnte nicht gesendet werden (${r.status})`);
+  },
+
+  handled() { try { return JSON.parse(localStorage.getItem('omeparty.reqDone') || '{}') || {}; } catch { return {}; } },
+  markDone(id) {
+    const d = this.handled();
+    d[id] = Date.now();
+    for (const k of Object.keys(d)) if (Date.now() - d[k] > 3 * 86400000) delete d[k];
+    try { localStorage.setItem('omeparty.reqDone', JSON.stringify(d)); } catch { /* egal */ }
+  },
+
+  async fetch() {
+    const r = await fetch(REQ_URL + '/json?poll=1&since=all', { cache: 'no-store' });
+    if (!r.ok) throw new Error('Anträge nicht abrufbar (' + r.status + ')');
+    const done = this.handled();
+    const byName = new Map();
+    for (const line of (await r.text()).split('\n')) {
+      let m, d;
+      try { m = JSON.parse(line); d = JSON.parse(m.message); } catch { continue; }
+      if (m.event !== 'message' || !d || d.t !== 'req') continue;
+      const name = normName(d.name);
+      if (!/^[a-z0-9_.\-]{2,20}$/.test(name) || !/^[0-9a-f]{32}$/.test(d.salt) || !/^[0-9a-f]{64}$/.test(d.verifier)) continue;
+      if (done[m.id] || Accounts.find(name)) continue;
+      byName.set(name, { id: m.id, name, salt: d.salt, iter: Number(d.iter) || ACC_ITER, verifier: d.verifier, at: m.time * 1000 });
+    }
+    this.list = Array.from(byName.values()).sort((a, b) => a.at - b.at);
+    this.badge();
+    return this.list;
+  },
+
+  badge() {
+    const b = $('#accReqBadge');
+    b.textContent = this.list.length;
+    showEl(b, this.list.length > 0);
+  },
+
+  watch() {
+    const tick = () => Accounts.load().then(() => this.fetch()).then(l => {
+      if (l.length && !this._told) { this._told = true; toast(`📝 ${l.length} neue${l.length > 1 ? '' : 'r'} Konto-Antrag – oben auf „👥 Konten“`, 'info', 6000); }
+    }).catch(e => Log.warn(e.message));
+    tick();
+    clearInterval(this.timer);
+    this.timer = setInterval(tick, 60000);
+  },
+};
+
 /* Anmeldebildschirm */
 const AccUI = {
   async init() {
@@ -1171,6 +1227,10 @@ const AccUI = {
     $('#chkAccRemember').addEventListener('change', e => { if (!e.target.checked) $('#chkAccAuto').checked = false; });
     $('#loginAccForm').addEventListener('submit', e => { e.preventDefault(); this.submit(); });
     $('#btnLogout').addEventListener('click', () => Accounts.logout());
+    const swap = reg => { showEl($('#loginAccForm'), !reg); showEl($('#regForm'), reg); (reg ? $('#regName') : $('#inpAccName')).focus(); };
+    $('#btnShowReg').addEventListener('click', () => swap(true));
+    $('#btnShowLogin').addEventListener('click', () => swap(false));
+    $('#regForm').addEventListener('submit', e => { e.preventDefault(); this.register(); });
 
     let sess = null;
     try { sess = JSON.parse(sessionStorage.getItem('omeparty.session') || 'null'); } catch { /* egal */ }
@@ -1188,6 +1248,29 @@ const AccUI = {
   },
 
   msg(t) { $('#accMsg').textContent = t; },
+
+  async register() {
+    const out = $('#regMsg');
+    const name = normName($('#regName').value), pw = $('#regPw').value;
+    if (!/^[a-z0-9_.\-]{2,20}$/.test(name)) { out.textContent = '❌ Name: 2–20 Zeichen, nur a–z, 0–9, _ . -'; return; }
+    if (pw.length < 6) { out.textContent = '❌ Passwort: mindestens 6 Zeichen'; return; }
+    if (pw !== $('#regPw2').value) { out.textContent = '❌ Passwörter stimmen nicht überein'; return; }
+    const btn = $('#btnReg');
+    btn.disabled = true;
+    out.textContent = 'Sende …';
+    try {
+      await Accounts.load(true).catch(() => {});
+      if (Accounts.find(name)) throw new Error(`„${name}“ gibt es schon – anderen Namen wählen`);
+      await Requests.send(name, pw);
+      $('#regPw').value = $('#regPw2').value = '';
+      out.textContent = `✓ Antrag für „${name}“ gesendet. Sobald der Admin ihn annimmt, kannst du dich anmelden (Antrag gilt ca. 12 Stunden).`;
+      $('#inpAccName').value = name;
+    } catch (e) {
+      out.textContent = '❌ ' + e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  },
 
   async submit() {
     const name = $('#inpAccName').value, pw = $('#inpAccPw').value;
@@ -1214,6 +1297,8 @@ const AccUI = {
     document.body.classList.add('logged-in');
     $('#accName').textContent = me.name;
     $('#roleAccName').textContent = me.name;
+    document.body.classList.toggle('acc-admin', !!me.admin);
+    if (me.admin) Requests.watch();
     showEl($('#screenLogin'), false);
     App.afterLogin();
   },
@@ -1234,7 +1319,44 @@ const AccAdmin = {
       h('button', { class: 'btn small danger', text: '🗑', title: 'Konto löschen', onclick: () => this.remove(u.name) }))));
     if (!Accounts.data.users.length) ul.append(h('li', { class: 'muted small', text: 'Noch keine Konten.' }));
     const tok = await Accounts.token().catch(() => '');
-    $('#ghTokenState').textContent = tok ? '✓ verbunden' : '✗ fehlt';
+    $('#ghTokenState').textContent = tok ? '✓ verbunden' : '✗ fehlt – unten eintragen';
+    if (!tok) $('#dlgAcc details').open = true;
+    this.renderReqs();
+  },
+
+  async renderReqs() {
+    const ul = $('#reqList');
+    let list = [];
+    try { list = await Requests.fetch(); $('#reqInfo').textContent = ''; }
+    catch (e) { $('#reqInfo').textContent = e.message; }
+    ul.replaceChildren(...list.map(r => h('li', {},
+      h('span', { class: 'm-icon', text: '📝' }),
+      h('span', { class: 'm-name' }, h('b', { text: r.name }), h('span', { class: 'muted small', text: ' · ' + new Date(r.at).toLocaleString('de-DE') })),
+      h('button', { class: 'btn small primary', text: '✓ Annehmen', onclick: () => this.accept(r) }),
+      h('button', { class: 'btn small danger', text: '✕', title: 'Ablehnen', onclick: () => this.decline(r) }))));
+    if (!list.length) ul.append(h('li', { class: 'muted small', text: 'Keine offenen Anträge.' }));
+  },
+
+  async accept(r) {
+    await this.run(list => {
+      if (list.some(x => x.name === r.name)) throw new Error(`„${r.name}“ gibt es schon`);
+      return [...list, { name: r.name, salt: r.salt, iter: r.iter, verifier: r.verifier, admin: false }];
+    }, `Antrag ${r.name} angenommen`, `„${r.name}“ freigeschaltet`);
+    if (Accounts.find(r.name)) Requests.markDone(r.id);
+    this.renderReqs();
+  },
+
+  decline(r) {
+    if (!confirm(`Antrag von „${r.name}“ ablehnen?`)) return;
+    Requests.markDone(r.id);
+    this.status(`Antrag von „${r.name}“ abgelehnt`, 'ok');
+    this.renderReqs();
+  },
+
+  open() {
+    this.status('');
+    $('#dlgAcc').showModal();
+    this.render();
   },
 
   async run(fn, msg, okText) {
@@ -1285,6 +1407,7 @@ const AccAdmin = {
 
   bind() {
     $('#btnAccAdd').addEventListener('click', () => this.add());
+    $('#btnAccounts').addEventListener('click', () => this.open());
     $('#ghTokenInp').addEventListener('change', e => {
       const v = e.target.value.trim();
       try { if (v) localStorage.setItem('omeparty.ghToken', v); else localStorage.removeItem('omeparty.ghToken'); } catch { /* egal */ }
@@ -2428,7 +2551,6 @@ const AdminUI = {
         for (const x of $$('#adminTabs .tab')) x.classList.toggle('active', x === t);
         for (const p of $$('#dlgAdmin .tab-panel')) showEl(p, p.dataset.panel === t.dataset.tab);
         this.fill();
-        if (t.dataset.tab === 'accounts') AccAdmin.render();
       });
     }
     for (const el of $$('#dlgAdmin [data-set]')) {

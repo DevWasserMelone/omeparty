@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OmeParty</title>
-  <link rel="stylesheet" href="style.css?v=0.8.1">
+  <link rel="stylesheet" href="style.css?v=0.8.2">
   <!-- PeerJS (öffentlicher PeerJS-Cloud-Signaling-Server) -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
@@ -20,6 +20,7 @@
     <span class="pill host-only" id="pillAudio">Audio: –</span>
   </div>
   <button id="btnUpdate" class="btn small ghost desktop-only" title="Nach Updates suchen">⟳ v–</button>
+  <button id="btnAccounts" class="btn small acc-admin-only" title="Konten verwalten &amp; Anträge annehmen">👥 Konten <span id="accReqBadge" class="badge vote hidden">0</span></button>
   <button id="btnAdmin" class="btn small in-room" title="Admin-Bereich">🔒 Admin</button>
   <button id="btnLeave" class="btn small ghost in-room" title="Seite neu laden und Rolle neu wählen">Rolle wechseln</button>
   <button id="btnLogout" class="btn small ghost logged-in" title="Abmelden">👤 <span id="accName">–</span> · Abmelden</button>
@@ -51,6 +52,24 @@
       <label class="check"><input type="checkbox" id="chkAccAuto"> Automatisch anmelden</label>
       <button id="btnAccLogin" class="btn primary big" type="submit">Anmelden</button>
       <div class="muted small login-msg" id="accMsg"></div>
+      <button type="button" id="btnShowReg" class="btn ghost small">Noch kein Konto? Konto beantragen</button>
+    </form>
+    <form id="regForm" class="card login-card hidden" autocomplete="off">
+      <div class="role-icon">📝</div>
+      <h2>Konto beantragen</h2>
+      <p class="muted small">Der Admin muss deinen Antrag erst annehmen. Danach meldest du dich ganz normal an.</p>
+      <label class="field">Benutzername
+        <input id="regName" maxlength="20" autocapitalize="off" spellcheck="false" placeholder="2–20 Zeichen: a–z 0–9 _ . -">
+      </label>
+      <label class="field">Passwort
+        <input id="regPw" type="password" maxlength="100" autocomplete="new-password" placeholder="mind. 6 Zeichen">
+      </label>
+      <label class="field">Passwort wiederholen
+        <input id="regPw2" type="password" maxlength="100" autocomplete="new-password">
+      </label>
+      <button id="btnReg" class="btn primary big" type="submit">Antrag senden</button>
+      <div class="muted small login-msg" id="regMsg"></div>
+      <button type="button" id="btnShowLogin" class="btn ghost small">← Zurück zur Anmeldung</button>
     </form>
   </section>
 
@@ -243,6 +262,30 @@
   </div>
 </dialog>
 
+<dialog id="dlgAcc" class="dlg wide-dlg">
+  <div class="dlg-head">
+    <h3>👥 Konten</h3>
+    <button class="btn small" data-close>✕</button>
+  </div>
+  <h4 class="acc-sub">📝 Anträge <span class="muted small" id="reqInfo"></span></h4>
+  <ul id="reqList" class="manage-list"></ul>
+  <h4 class="acc-sub">Alle Konten</h4>
+    <p class="muted small">Jeder braucht ein Konto, um OmeParty zu benutzen. Änderungen werden auf GitHub gespeichert und sind nach ca. 1 Minute überall aktiv. Passwörter werden nur als Prüfwert gespeichert.</p>
+    <ul id="accList" class="manage-list"></ul>
+    <div class="acc-add">
+      <input id="accNewName" maxlength="20" placeholder="Benutzername" autocomplete="off">
+      <input id="accNewPw" type="password" maxlength="100" placeholder="Passwort" autocomplete="new-password">
+      <label class="check"><input type="checkbox" id="accNewAdmin"> Admin</label>
+      <button class="btn primary small" id="btnAccAdd">➕ Anlegen</button>
+    </div>
+    <div class="muted small" id="accStatus"></div>
+    <details class="fold-plain">
+      <summary class="muted small">GitHub-Zugang <span id="ghTokenState"></span></summary>
+      <p class="muted small">In der Desktop-App wird automatisch die angemeldete GitHub-CLI benutzt. Sonst hier einen GitHub-Token (Fine-grained, Repo „omeparty“, Contents: Read &amp; write) eintragen – er bleibt nur auf diesem Gerät.</p>
+      <input id="ghTokenInp" type="password" class="wide-inp" placeholder="github_pat_…" autocomplete="off">
+    </details>
+</dialog>
+
 <dialog id="dlgLogin" class="dlg small-dlg">
   <form id="loginForm" method="dialog">
     <h3>🔒 Admin-Login</h3>
@@ -277,7 +320,6 @@
   </div>
   <div class="tabs" id="adminTabs">
     <button class="tab active" data-tab="general">Allgemein</button>
-    <button class="tab" data-tab="accounts">Konten</button>
     <button class="tab" data-tab="chat">Chat</button>
     <button class="tab" data-tab="desktop">Ome-Fenster</button>
     <button class="tab" data-tab="discord">Discord</button>
@@ -301,22 +343,6 @@
     <label class="check"><input type="checkbox" data-set="shotSave"> Aufnahmen beim Host speichern (Bilder\OmeParty, Videos\OmeParty)</label>
   </div>
 
-  <div class="tab-panel hidden" data-panel="accounts">
-    <p class="muted small">Jeder braucht ein Konto, um OmeParty zu benutzen. Änderungen werden auf GitHub gespeichert und sind nach ca. 1 Minute überall aktiv. Passwörter werden nur als Prüfwert gespeichert.</p>
-    <ul id="accList" class="manage-list"></ul>
-    <div class="acc-add">
-      <input id="accNewName" maxlength="20" placeholder="Benutzername" autocomplete="off">
-      <input id="accNewPw" type="password" maxlength="100" placeholder="Passwort" autocomplete="new-password">
-      <label class="check"><input type="checkbox" id="accNewAdmin"> Admin</label>
-      <button class="btn primary small" id="btnAccAdd">➕ Anlegen</button>
-    </div>
-    <div class="muted small" id="accStatus"></div>
-    <details class="fold-plain">
-      <summary class="muted small">GitHub-Zugang <span id="ghTokenState"></span></summary>
-      <p class="muted small">In der Desktop-App wird automatisch die angemeldete GitHub-CLI benutzt. Sonst hier einen GitHub-Token (Fine-grained, Repo „omeparty“, Contents: Read &amp; write) eintragen – er bleibt nur auf diesem Gerät.</p>
-      <input id="ghTokenInp" type="password" class="wide-inp" placeholder="github_pat_…" autocomplete="off">
-    </details>
-  </div>
 
   <div class="tab-panel hidden" data-panel="chat">
     <label class="check"><input type="checkbox" data-set="chatOverlay"> Neue Chat-Nachrichten beim Host kurz einblenden</label>
@@ -412,8 +438,8 @@
   <div id="debugBody" class="debug-body" data-filter="all"></div>
 </aside>
 
-<script src="core.js?v=0.8.1"></script>
-<script src="effects.js?v=0.8.1"></script>
-<script src="app.js?v=0.8.1"></script>
+<script src="core.js?v=0.8.2"></script>
+<script src="effects.js?v=0.8.2"></script>
+<script src="app.js?v=0.8.2"></script>
 </body>
 </html>

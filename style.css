@@ -412,3 +412,9 @@ details.fold-plain summary { cursor: pointer; }
 #accStatus[data-kind="ok"] { color: var(--ok); }
 #accStatus[data-kind="err"] { color: var(--danger); }
 
+
+/* Konten-Verwaltung (nur Admin-Konten) */
+body:not(.acc-admin) .acc-admin-only { display: none !important; }
+#btnAccounts .badge { margin-left: 4px; }
+.acc-sub { margin: 12px 0 6px; font-size: 14px; }
+#regForm .btn.ghost, #loginAccForm #btnShowReg { margin-top: 8px; }
