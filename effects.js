@@ -839,7 +839,7 @@ const Engine = {
 /* ---------------------------------------------------------------------
  * Kamera (HOST)
  * ------------------------------------------------------------------- */
-const VIRTUAL_CAM_RE = /virtual|obs|omeparty|manycam|xsplit|snap camera|splitcam|vcam/i;
+const VIRTUAL_CAM_RE = /virtual|obs|omeparty|ometool|manycam|xsplit|snap camera|splitcam|vcam/i;
 
 const Camera = {
   stream: null,
@@ -963,9 +963,9 @@ const Camera = {
         // nur beim ersten Mal melden, dann still weiter probieren
         if (!opts.retry) {
           Log.warn(`Kamera belegt (${e.name}) → neuer Versuch alle 3 s`);
-          toast('Kamera ist belegt – ich versuche es automatisch weiter. Im Browser bei Ome „OmeParty Kamera“ wählen!', 'warn', 7000);
+          toast('Kamera ist belegt – ich versuche es automatisch weiter. Im Browser bei Ome „OmeTool“ wählen!', 'warn', 7000);
         }
-        this.status('⏳ Kamera belegt – wähle bei Ome im Browser „OmeParty Kamera“ (oder schließe den Ome-Tab kurz). Neuer Versuch läuft automatisch …', 'warn');
+        this.status('⏳ Kamera belegt – wähle bei Ome im Browser „OmeTool“ (oder schließe den Ome-Tab kurz). Neuer Versuch läuft automatisch …', 'warn');
         this.scheduleRetry();
       } else {
         this.wanted = false;

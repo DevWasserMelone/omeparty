@@ -1793,7 +1793,7 @@ const App = {
 };
 
 /* ---------------------------------------------------------------------
- * Virtuelle Kamera (nur Desktop-App): Live-Bild inkl. Effekte → eigener Treiber „OmeParty Kamera“
+ * Virtuelle Kamera (nur Desktop-App): Live-Bild inkl. Effekte → eigener Treiber „OmeTool“
  * ------------------------------------------------------------------- */
 /** RGBA (Canvas) → BGR 24 Bit, oberste Zeile zuerst (Format des OmeParty-Treibers) */
 function rgbaToBgr(src, out) {
@@ -1828,13 +1828,13 @@ const VCam = {
     if (chk.checked) this.start();
   },
 
-  camName: 'OmeParty Kamera',
+  camName: 'OmeTool',
   installed: null,
 
   async checkInstall() {
     try {
       const st = await this.api.state();
-      this.camName = st.name || 'OmeParty Kamera';
+      this.camName = st.name || 'OmeTool';
       this.installed = st.installed && st.named;
     } catch { this.installed = false; }
     showEl($('#btnVcamSetup'), !this.installed);
@@ -1845,7 +1845,7 @@ const VCam = {
     const b = $('#btnVcamSetup');
     b.disabled = true;
     this.setStatus('Windows fragt jetzt nach Admin-Rechten (nur einmal) …');
-    toast('Bitte die Windows-Abfrage mit „Ja“ bestätigen – die OmeParty Kamera wird eingerichtet.', 'info', 6000);
+    toast('Bitte die Windows-Abfrage mit „Ja“ bestätigen – die Kamera „OmeTool“ wird eingerichtet.', 'info', 6000);
     let r;
     try { r = await this.api.setup(); } catch (e) { r = { ok: false, error: e.message }; }
     b.disabled = false;
@@ -1855,8 +1855,9 @@ const VCam = {
       showEl(b, true);
       return false;
     }
-    Log.ok('OmeParty Kamera eingerichtet');
-    toast('✔ OmeParty Kamera ist eingerichtet! Browser einmal neu starten, dann bei Ome auswählen.', 'ok', 8000);
+    Log.ok('Kamera OmeTool eingerichtet');
+    if (r.fallback) Log.warn('Windows-11-Kamerageraet ging nicht, Ersatzkamera „OmeTool“ eingerichtet: ' + r.fallback);
+    toast('✔ Kamera „OmeTool“ ist eingerichtet! Browser einmal neu starten, dann bei Ome auswählen.', 'ok', 8000);
     await this.checkInstall();
     await Camera.list();
     this.refresh();
@@ -1897,8 +1898,8 @@ const VCam = {
     if (!this.installed) {
       // einmalig automatisch einrichten (danach nur noch per Knopf)
       let asked = false;
-      // v2 = eigener Treiber (ab v0.6) → wer schon die alte OBS-Variante eingerichtet hat, wird einmal neu gefragt
-      try { asked = localStorage.getItem('omeparty.vcamSetupAsked2') === '1'; localStorage.setItem('omeparty.vcamSetupAsked2', '1'); } catch { /* egal */ }
+      // v3 = Kamera „OmeTool“ (ab v0.7, unter Windows 11 echtes Kamerageraet) → alle werden einmal neu gefragt
+      try { asked = localStorage.getItem('omeparty.vcamSetupAsked3') === '1'; localStorage.setItem('omeparty.vcamSetupAsked3', '1'); } catch { /* egal */ }
       if (!asked) this.setup();
     }
   },
