@@ -329,7 +329,9 @@ const Engine = {
       rgb: 0,
       opp: this.toggles.has('oppmirror') ? this.oppSource() : null,
     };
-    if (st.opp) st.mirror = true;            // Spiegel: Gegenüber seitenverkehrt zeigen
+    // Spiegel: Gegenüber immer seitenverkehrt, eigene Kamera nur wenn der Host „Spiegeln“ an hat
+    if (st.opp) st.mirror = true;
+    else if (typeof Settings !== 'undefined' && Settings.s && Settings.s.camMirror) st.mirror = true;
 
     const list = [];
     for (const [id, a] of this.active) {

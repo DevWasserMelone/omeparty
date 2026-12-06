@@ -261,7 +261,7 @@ const OppPicker = {
  * Einstellungen (liegen beim HOST in localStorage)
  * ------------------------------------------------------------------- */
 const HOST_KEYS = ['voteMode', 'voteFixed', 'volume', 'omeTitle', 'escAuto', 'escCount', 'skipMode', 'nextLabel',
-  'viewerShots', 'viewerOmeChat', 'omeChatHint', 'clipBuffer', 'shotSave', 'oppRect', 'viewerOmeView'];   // darf der Host ohne Admin ändern
+  'viewerShots', 'viewerOmeChat', 'omeChatHint', 'clipBuffer', 'shotSave', 'oppRect', 'viewerOmeView', 'camMirror'];   // darf der Host ohne Admin ändern
 const numIn = (lo, hi, round = true) => v => {
   const n = Number(v);
   if (!Number.isFinite(n)) return undefined;
@@ -292,6 +292,7 @@ const SETTINGS_SCHEMA = {
   clipBuffer: v => !!v,
   shotSave: v => !!v,
   viewerOmeView: v => !!v,
+  camMirror: v => !!v,
   oppRect: v => {
     if (!v || typeof v !== 'object') return undefined;
     const n = k => clamp(Number(v[k]) || 0, 0, 1);
@@ -308,7 +309,7 @@ const Settings = {
     chatOverlay: true, chatOverlayMs: 6000, chatMaxLen: 200, chatCooldownMs: 1500,
     webhookUrl: '', webhookName: 'OmeParty', shotFormat: 'jpeg', shotWithStats: true,
     omeTitle: 'OmeTV,Ome.tv,Ome TV', escAuto: true, escCount: 2, skipMode: 'click', nextLabel: 'Start,Weiter,Next',
-    viewerShots: true, viewerOmeChat: false, omeChatHint: '', clipBuffer: true, shotSave: true, oppRect: null, viewerOmeView: true,
+    viewerShots: true, viewerOmeChat: false, omeChatHint: '', clipBuffer: true, shotSave: true, oppRect: null, viewerOmeView: true, camMirror: false,
     disabled: [],
   },
   s: null,
@@ -2736,6 +2737,7 @@ const UI = {
       $('#chkClipBuffer').checked = !!m.settings.clipBuffer;
       $('#chkOmeChatOpen').checked = !!m.settings.viewerOmeChat;
       $('#chkOmeView').checked = !!m.settings.viewerOmeView;
+      if ($('#chkCamMirror')) $('#chkCamMirror').checked = !!m.settings.camMirror;
     }
   },
 
@@ -2809,6 +2811,7 @@ const UI = {
     $('#chkClipBuffer').addEventListener('change', e => Ctl.run('setSettings', { patch: { clipBuffer: e.target.checked } }));
     $('#chkOmeChatOpen').addEventListener('change', e => Ctl.run('setSettings', { patch: { viewerOmeChat: e.target.checked } }));
     $('#chkOmeView').addEventListener('change', e => Ctl.run('setSettings', { patch: { viewerOmeView: e.target.checked } }));
+    $('#chkCamMirror').addEventListener('change', e => Ctl.run('setSettings', { patch: { camMirror: e.target.checked } }));
     $('#omeChatForm').addEventListener('submit', e => {
       e.preventDefault();
       const inp = $('#omeChatInput');

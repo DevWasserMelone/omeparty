@@ -5,7 +5,7 @@
 'use strict';
 
 const CONFIG = {
-  version: '0.9.3',
+  version: '0.9.4',
   peerPrefix: 'omeparty-v2-',   // wird vor den Raum-Code gesetzt → Peer-ID des Hosts
   width: 1280,
   height: 720,

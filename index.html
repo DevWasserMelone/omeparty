@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OmeParty</title>
-  <link rel="stylesheet" href="style.css?v=0.9.3">
+  <link rel="stylesheet" href="style.css?v=0.9.4">
   <!-- PeerJS (öffentlicher PeerJS-Cloud-Signaling-Server) -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
@@ -147,6 +147,7 @@
             <button id="btnRefreshCams" class="btn small" title="Geräteliste neu laden">↻</button>
             <button id="btnStartCam" class="btn primary small">Kamera an</button>
             <button id="btnStopCam" class="btn small">Aus</button>
+            <label class="check" title="Eigene Kamera seitenverkehrt (gespiegelt) ausgeben – so sieht es auch dein Gegenüber"><input type="checkbox" id="chkCamMirror"> ↔ Spiegeln</label>
           </div>
           <div id="camStatus" class="cam-status hidden"></div>
           <div class="row wrap desktop-only vcam-row">
@@ -482,8 +483,8 @@
   <div id="debugBody" class="debug-body" data-filter="all"></div>
 </aside>
 
-<script src="core.js?v=0.9.3"></script>
-<script src="effects.js?v=0.9.3"></script>
-<script src="app.js?v=0.9.3"></script>
+<script src="core.js?v=0.9.4"></script>
+<script src="effects.js?v=0.9.4"></script>
+<script src="app.js?v=0.9.4"></script>
 </body>
 </html>
